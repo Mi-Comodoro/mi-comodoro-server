@@ -55,6 +55,14 @@ export class TravelExpenseService {
       const missingAmount = dto.assignments?.some((a) => a.assignedAmount === undefined);
       if (missingAmount)
         throw new BadRequestException('Cada asignación CUSTOM debe tener assignedAmount');
+      // En centavos: sumar decimales en binario daría falsos descuadres
+      const toCents = (value: number) => Math.round(Number(value) * 100);
+      const assigned = dto.assignments!.reduce((s, a) => s + toCents(a.assignedAmount!), 0);
+      if (assigned !== toCents(dto.amount)) {
+        throw new BadRequestException(
+          `Las partes deben sumar el total del gasto (suman ${assigned / 100} de ${dto.amount})`,
+        );
+      }
     }
     if (dto.splitType === 'PERCENTAGE') {
       const missingPct = dto.assignments?.some((a) => a.percentage === undefined);
@@ -64,6 +72,12 @@ export class TravelExpenseService {
       if (Math.abs(total - 100) > 0.01) {
         throw new BadRequestException(`Los porcentajes deben sumar 100 (suma actual: ${total})`);
       }
+    }
+    if (dto.splitType !== 'EQUAL') {
+      await this.assertAllAreMembers(
+        dto.groupId,
+        dto.assignments!.map((a) => a.userId),
+      );
     }
 
     return this.dataSource.transaction(async (manager) => {
@@ -224,6 +238,17 @@ export class TravelExpenseService {
 
     await this.assignmentRepo.settle(assignment.id);
     return { ...assignment, settled: true };
+  }
+
+  /** Solo se puede asignar parte de un gasto a quien pertenece al grupo */
+  private async assertAllAreMembers(groupId: string, userIds: string[]): Promise<void> {
+    const members = await this.memberRepo.find({
+      where: { groupId, isActive: true, nulledAt: IsNull() },
+    });
+    const ids = new Set(members.map((m) => m.userId));
+    if (!userIds.every((id) => ids.has(id))) {
+      throw new BadRequestException('Solo puedes asignar el gasto a miembros del grupo');
+    }
   }
 
   private async assertMembership(groupId: string, userId: string): Promise<void> {
