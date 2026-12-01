@@ -183,6 +183,10 @@ describe('TravelExpenseService', () => {
     });
 
     it('splits PERCENTAGE so the shares add up to the total (1% and 99% of 100.5)', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
       mockMemberRepo.findOne.mockResolvedValue(makeMember());
       mockManager.create
         .mockReturnValueOnce({ groupId: 'group-1', amount: '100.5' })
@@ -233,6 +237,10 @@ describe('TravelExpenseService', () => {
     });
 
     it('creates PERCENTAGE split expense calculating amounts from percentages', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
       mockMemberRepo.findOne.mockResolvedValue(makeMember());
       mockManager.create
         .mockReturnValueOnce({ groupId: 'group-1', amount: '1000' })
@@ -252,7 +260,31 @@ describe('TravelExpenseService', () => {
       expect(result.assignments).toHaveLength(1);
     });
 
+    it.each([
+      ['CUSTOM', { assignedAmount: 500 }],
+      ['PERCENTAGE', { percentage: 50 }],
+    ])('rejects a %s share for someone outside the group', async (splitType, share) => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+      mockMemberRepo.find.mockResolvedValue([makeMember()]);
+
+      await expect(
+        service.createExpense('user-1', {
+          ...baseDto,
+          splitType: splitType as never,
+          assignments: [
+            { userId: 'user-1', ...share },
+            { userId: 'outsider', ...share },
+          ] as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
     it('creates CUSTOM split expense with provided amounts', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
       mockMemberRepo.findOne.mockResolvedValue(makeMember());
       mockManager.create
         .mockReturnValueOnce({ groupId: 'group-1' })

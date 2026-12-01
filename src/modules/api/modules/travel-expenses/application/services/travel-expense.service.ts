@@ -65,6 +65,12 @@ export class TravelExpenseService {
         throw new BadRequestException(`Los porcentajes deben sumar 100 (suma actual: ${total})`);
       }
     }
+    if (dto.splitType !== 'EQUAL') {
+      await this.assertAllAreMembers(
+        dto.groupId,
+        dto.assignments!.map((a) => a.userId),
+      );
+    }
 
     return this.dataSource.transaction(async (manager) => {
       const expenseEntity = manager.create(TravelExpenseEntity, {
@@ -224,6 +230,17 @@ export class TravelExpenseService {
 
     await this.assignmentRepo.settle(assignment.id);
     return { ...assignment, settled: true };
+  }
+
+  /** Solo se puede asignar parte de un gasto a quien pertenece al grupo */
+  private async assertAllAreMembers(groupId: string, userIds: string[]): Promise<void> {
+    const members = await this.memberRepo.find({
+      where: { groupId, isActive: true, nulledAt: IsNull() },
+    });
+    const ids = new Set(members.map((m) => m.userId));
+    if (!userIds.every((id) => ids.has(id))) {
+      throw new BadRequestException('Solo puedes asignar el gasto a miembros del grupo');
+    }
   }
 
   private async assertMembership(groupId: string, userId: string): Promise<void> {
