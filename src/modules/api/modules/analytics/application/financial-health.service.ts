@@ -390,33 +390,29 @@ export class FinancialHealthService {
     this.logger.info(this.context, `[pillares] transacciones gastos — budgetId=${budgetId}`);
     const expenseTransactions = await this.transactionRepository.findByBudget(budgetId, {
       type: 'expense',
-      limit: 1000,
+      limit: 1,
       includeCategory: false,
     });
 
     this.logger.info(this.context, `[pillares] transacciones ingresos — budgetId=${budgetId}`);
     const incomeTransactions = await this.transactionRepository.findByBudget(budgetId, {
       type: 'income',
-      limit: 1000,
+      limit: 1,
       includeCategory: false,
     });
 
     this.logger.info(this.context, `[pillares] transacciones ahorros — budgetId=${budgetId}`);
     const savingsTransactions = await this.transactionRepository.findByBudget(budgetId, {
       type: 'savings',
-      limit: 1000,
+      limit: 1,
       includeCategory: false,
     });
 
-    const totalIncome = roundMoney(
-      incomeTransactions.data.reduce((sum, t) => sum + Number(t.amount), 0),
-    );
-    const totalExpenses = roundMoney(
-      expenseTransactions.data.reduce((sum, t) => sum + Number(t.amount), 0),
-    );
-    const totalSavings = roundMoney(
-      savingsTransactions.data.reduce((sum, t) => sum + Number(t.amount), 0),
-    );
+    // Las sumas se hacen en la base: las listas vienen paginadas y sumarlas dejaba fuera movimientos
+    const totals = await this.transactionRepository.getBudgetTotals(budgetId);
+    const totalIncome = roundMoney(totals.income);
+    const totalExpenses = roundMoney(totals.expense);
+    const totalSavings = roundMoney(totals.savings);
     const totalTransactions =
       incomeTransactions.pagination.total +
       expenseTransactions.pagination.total +
