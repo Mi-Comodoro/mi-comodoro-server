@@ -44,7 +44,7 @@ const mockFinancesRepo = { findByUserId: jest.fn() };
 const mockBudgetRepo = { findAllByFinancesId: jest.fn() };
 const mockPlannedExpenseRepo = { findByBudget: jest.fn() };
 const mockPlannedSavingRepo = { findByBudget: jest.fn() };
-const mockTransactionRepo = { findByBudget: jest.fn() };
+const mockTransactionRepo = { findByBudget: jest.fn(), getBudgetTotals: jest.fn() };
 const mockApService = { getSummary: jest.fn() };
 
 describe('FinancialHealthService — pure calculation methods', () => {
@@ -544,6 +544,33 @@ describe('FinancialHealthService — pure calculation methods', () => {
       const result = svc.averagePillars(pillars) as Record<string, unknown>;
       expect(result.cashFlowScore).toBe(25);
       expect(result.savingsScore).toBe(20);
+    });
+  });
+
+  describe('calculatePillarsForBudget', () => {
+    it('takes the totals from the database sum, not from the paginated lists', async () => {
+      mockPlannedExpenseRepo.findByBudget.mockResolvedValue([]);
+      mockPlannedSavingRepo.findByBudget.mockResolvedValue([]);
+      mockTransactionRepo.findByBudget.mockResolvedValue({
+        data: [{ amount: 10 }],
+        pagination: { total: 1500 },
+      });
+      mockTransactionRepo.getBudgetTotals.mockResolvedValue({
+        income: 5000000.55,
+        expense: 1500000.25,
+        savings: 300000,
+      });
+
+      const pillars = await (
+        svc as unknown as { calculatePillarsForBudget(b: unknown): Promise<object> }
+      ).calculatePillarsForBudget({ id: 'b-1' });
+
+      expect(pillars).toMatchObject({
+        totalIncome: 5000000.55,
+        totalExpenses: 1500000.25,
+        totalSavings: 300000,
+        totalTransactions: 4500,
+      });
     });
   });
 });
