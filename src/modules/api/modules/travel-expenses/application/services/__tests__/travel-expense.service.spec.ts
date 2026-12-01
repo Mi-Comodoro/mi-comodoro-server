@@ -296,9 +296,32 @@ describe('TravelExpenseService', () => {
       const result = await service.createExpense('user-1', {
         ...baseDto,
         splitType: 'CUSTOM' as const,
-        assignments: [{ userId: 'user-2', assignedAmount: 700 }] as never,
+        assignments: [
+          { userId: 'user-1', assignedAmount: 300 },
+          { userId: 'user-2', assignedAmount: 700 },
+        ] as never,
       });
       expect(result.assignments).toHaveLength(1);
+    });
+
+    it.each([
+      ['falta dinero', 700, 200],
+      ['sobra dinero', 700, 400],
+      ['falta un centavo', 700, 299.99],
+    ])('rejects a CUSTOM split where %s', async (_label, first, second) => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+
+      await expect(
+        service.createExpense('user-1', {
+          ...baseDto,
+          splitType: 'CUSTOM' as const,
+          assignments: [
+            { userId: 'user-1', assignedAmount: first },
+            { userId: 'user-2', assignedAmount: second },
+          ] as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 

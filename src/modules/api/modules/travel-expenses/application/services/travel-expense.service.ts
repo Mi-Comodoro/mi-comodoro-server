@@ -55,6 +55,14 @@ export class TravelExpenseService {
       const missingAmount = dto.assignments?.some((a) => a.assignedAmount === undefined);
       if (missingAmount)
         throw new BadRequestException('Cada asignación CUSTOM debe tener assignedAmount');
+      // En centavos: sumar decimales en binario daría falsos descuadres
+      const toCents = (value: number) => Math.round(Number(value) * 100);
+      const assigned = dto.assignments!.reduce((s, a) => s + toCents(a.assignedAmount!), 0);
+      if (assigned !== toCents(dto.amount)) {
+        throw new BadRequestException(
+          `Las partes deben sumar el total del gasto (suman ${assigned / 100} de ${dto.amount})`,
+        );
+      }
     }
     if (dto.splitType === 'PERCENTAGE') {
       const missingPct = dto.assignments?.some((a) => a.percentage === undefined);
