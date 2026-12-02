@@ -26,6 +26,7 @@ import { BetaAccessService } from '../../beta-access/application/services/beta-a
 import { ConsentService } from '../../legal/application/services/consent.service';
 import { UserProfile } from '../../user-profile/domain/user-profile.entity';
 import { UserProfileRepository } from '../../user-profile/domain/user-profile.repository';
+import { isAccountBlocked } from '../../users/domain/account-status';
 import { User } from '../../users/domain/user.entity';
 import { UserRepository } from '../../users/domain/user.repository';
 import { UserRole } from '../../users/domain/user-role.enum';
@@ -159,6 +160,9 @@ export class AuthService {
       // Misma respuesta que con contraseña incorrecta: no revelar qué correos tienen cuenta
       throw new UnauthorizedException('Wrong email or password');
     }
+    if (isAccountBlocked(user)) {
+      throw new UnauthorizedException('Wrong email or password');
+    }
     const { passwordIsValid, passwordHash } = usePassword();
 
     let validPassword = await passwordIsValid(user.password, credential.password);
@@ -263,6 +267,9 @@ export class AuthService {
         tokenVersion: userCreated.tokenVersion ?? 0,
       };
     } else {
+      if (isAccountBlocked(user)) {
+        throw new UnauthorizedException('Wrong email or password');
+      }
       payload = {
         userId: user.id,
         email: user.email,
@@ -300,7 +307,7 @@ export class AuthService {
     await this.refreshTokenRepository.revokeById(stored.id);
 
     const user = await this.userRepository.findAuthById(stored.userId);
-    if (!user) {
+    if (!user || isAccountBlocked(user)) {
       throw new UnauthorizedException('User not found');
     }
 

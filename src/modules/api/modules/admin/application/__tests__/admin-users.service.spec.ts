@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
+import { RefreshTokenEntity } from '@/modules/api/modules/auth/infrastructure/database/entities/refresh-token.entity';
 import { BudgetEntity } from '@/modules/api/modules/budgets/infrastructure/database/entities/budget.entity';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 import { UserProfileEntity } from '@/modules/api/modules/user-profile/infrastructure/database/entities/user-profile.entity';
@@ -15,6 +16,7 @@ const mockUserRepo = {
   findAndCount: jest.fn(),
   findOne: jest.fn(),
   update: jest.fn(),
+  increment: jest.fn(),
   count: jest.fn(),
   createQueryBuilder: jest.fn(),
 };
@@ -25,6 +27,7 @@ const mockQb = {
   getCount: jest.fn(),
 };
 
+const mockRefreshTokenRepo = { update: jest.fn() };
 const mockProfileRepo = { update: jest.fn() };
 const mockBudgetRepo = { count: jest.fn() };
 const mockTransactionRepo = { count: jest.fn() };
@@ -56,6 +59,7 @@ describe('AdminUsersService', () => {
         AdminUsersService,
         { provide: getRepositoryToken(UserEntity), useValue: mockUserRepo },
         { provide: getRepositoryToken(UserProfileEntity), useValue: mockProfileRepo },
+        { provide: getRepositoryToken(RefreshTokenEntity), useValue: mockRefreshTokenRepo },
         { provide: getRepositoryToken(BudgetEntity), useValue: mockBudgetRepo },
         { provide: getRepositoryToken(TransactionEntity), useValue: mockTransactionRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
@@ -248,6 +252,36 @@ describe('AdminUsersService', () => {
       expect(result.activeUsers).toBe(50);
       expect(result.totalBudgets).toBe(200);
       expect(result.totalTransactions).toBe(1000);
+    });
+  });
+
+  describe('cierre de sesiones', () => {
+    const admin = ['admin-1', 'admin', '127.0.0.1', 'admin'] as const;
+
+    beforeEach(() => {
+      mockUserRepo.findOne.mockResolvedValue(makeUserEntity());
+    });
+
+    it('invalida los tokens al cambiar el rol', async () => {
+      await service.update('user-1', { role: 'admin' } as never, ...admin);
+      expect(mockUserRepo.increment).toHaveBeenCalledWith({ id: 'user-1' }, 'tokenVersion', 1);
+      expect(mockRefreshTokenRepo.update).toHaveBeenCalled();
+    });
+
+    it('invalida los tokens al desactivar la cuenta', async () => {
+      await service.update('user-1', { isActive: false } as never, ...admin);
+      expect(mockUserRepo.increment).toHaveBeenCalledWith({ id: 'user-1' }, 'tokenVersion', 1);
+    });
+
+    it('no invalida los tokens al reactivar la cuenta', async () => {
+      await service.update('user-1', { isActive: true } as never, ...admin);
+      expect(mockUserRepo.increment).not.toHaveBeenCalled();
+    });
+
+    it('invalida los tokens al eliminar la cuenta', async () => {
+      await service.softDelete('user-1', ...admin);
+      expect(mockUserRepo.increment).toHaveBeenCalledWith({ id: 'user-1' }, 'tokenVersion', 1);
+      expect(mockRefreshTokenRepo.update).toHaveBeenCalled();
     });
   });
 });

@@ -41,4 +41,26 @@ describe('JwtStrategy', () => {
       strategy.validate({ userId: 'u1', email: 'a@b.c', tokenVersion: 1 }),
     ).rejects.toThrow(UnauthorizedException);
   });
+
+  it('rechaza un token de una cuenta eliminada', async () => {
+    userRepository.findAuthById.mockResolvedValue({
+      id: 'u1',
+      tokenVersion: 1,
+      nulledAt: new Date(),
+    } as never);
+    await expect(
+      strategy.validate({ userId: 'u1', email: 'a@b.c', tokenVersion: 1 }),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('rechaza un token de una cuenta desactivada', async () => {
+    userRepository.findAuthById.mockResolvedValue({
+      id: 'u1',
+      tokenVersion: 1,
+      userProfile: { isActive: false },
+    } as never);
+    await expect(
+      strategy.validate({ userId: 'u1', email: 'a@b.c', tokenVersion: 1 }),
+    ).rejects.toThrow(UnauthorizedException);
+  });
 });
