@@ -265,6 +265,17 @@ describe('AuthService', () => {
       );
     });
 
+    it('rechaza el acceso de una cuenta eliminada o desactivada', async () => {
+      const { verify } = await import('argon2');
+      (verify as jest.Mock).mockResolvedValue(true);
+      for (const blocked of [{ nulledAt: new Date() }, { userProfile: { isActive: false } }]) {
+        mockUserRepo.findByEmail.mockResolvedValue(makeUser(blocked as never));
+        await expect(
+          service.signin({ email: 'user@test.com', password: 'correct' }),
+        ).rejects.toThrow(new UnauthorizedException('Wrong email or password'));
+      }
+    });
+
     it('returns token pair on valid credentials', async () => {
       mockUserRepo.findByEmail.mockResolvedValue(makeUser());
       const { verify } = await import('argon2');

@@ -2,6 +2,7 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 
+import { isAccountBlocked } from '@/modules/api/modules/users/domain/account-status';
 import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
 import { JwtPayload } from './jwt.payload';
@@ -28,6 +29,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const user = await this.userRepository.findAuthById(payload.userId);
     if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    if (isAccountBlocked(user)) {
       throw new UnauthorizedException('User not found');
     }
 

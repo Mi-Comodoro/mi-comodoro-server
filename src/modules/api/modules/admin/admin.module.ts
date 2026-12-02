@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
+import { RefreshTokenEntity } from '@/modules/api/modules/auth/infrastructure/database/entities/refresh-token.entity';
 import { BudgetEntity } from '@/modules/api/modules/budgets/infrastructure/database/entities/budget.entity';
 import { NotificationsModule } from '@/modules/api/modules/notifications/notifications.module';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
@@ -25,6 +26,7 @@ import { AuditLogEntity } from './infrastructure/database/entities/audit-log.ent
     TypeOrmModule.forFeature([
       UserEntity,
       UserProfileEntity,
+      RefreshTokenEntity,
       BudgetEntity,
       TransactionEntity,
       AnnouncementEntity,

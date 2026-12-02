@@ -4,6 +4,7 @@ import { subDays } from 'date-fns';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
+import { RefreshTokenEntity } from '@/modules/api/modules/auth/infrastructure/database/entities/refresh-token.entity';
 import { BudgetEntity } from '@/modules/api/modules/budgets/infrastructure/database/entities/budget.entity';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 import { UserProfileEntity } from '@/modules/api/modules/user-profile/infrastructure/database/entities/user-profile.entity';
@@ -30,6 +31,8 @@ export class AdminUsersService {
     private readonly budgetRepo: Repository<BudgetEntity>,
     @InjectRepository(TransactionEntity)
     private readonly transactionRepo: Repository<TransactionEntity>,
+    @InjectRepository(RefreshTokenEntity)
+    private readonly refreshTokenRepo: Repository<RefreshTokenEntity>,
     private readonly logger: LoggerProviderService,
     private readonly auditLogService: AuditLogService,
   ) {}
@@ -100,12 +103,14 @@ export class AdminUsersService {
       before.role = user.role;
       after.role = dto.role;
       await this.userRepo.update(id, { role: dto.role });
+      await this.invalidateSessions(id);
     }
 
     if (dto.isActive !== undefined && user.userProfile) {
       before.isActive = user.userProfile.isActive;
       after.isActive = dto.isActive;
       await this.profileRepo.update(user.userProfile.id, { isActive: dto.isActive });
+      if (!dto.isActive) await this.invalidateSessions(id);
     }
 
     if (Object.keys(after).length > 0) {
@@ -136,6 +141,7 @@ export class AdminUsersService {
     if (!user) throw new NotFoundException('Usuario no encontrado');
     this.assertCanManage(adminRole, user.role);
     await this.userRepo.update(id, { nulledAt: new Date() });
+    await this.invalidateSessions(id);
     await this.auditLogService.log({
       adminId,
       adminHandle,
@@ -146,6 +152,12 @@ export class AdminUsersService {
       after: { nulledAt: new Date().toISOString() },
       ip: ip ?? null,
     });
+  }
+
+  /** Los tokens ya emitidos dejan de valer: el rol o el estado de la cuenta cambió */
+  private async invalidateSessions(userId: string) {
+    await this.userRepo.increment({ id: userId }, 'tokenVersion', 1);
+    await this.refreshTokenRepo.update({ userId, revokedAt: IsNull() }, { revokedAt: new Date() });
   }
 
   /** Solo un super_admin otorga ese rol o modifica y elimina a quien lo tiene */
