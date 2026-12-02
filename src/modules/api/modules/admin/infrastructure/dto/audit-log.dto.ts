@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsISO8601, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export type AuditAction =
   | 'USER_ROLE_CHANGED'
@@ -38,6 +38,13 @@ export class AuditLogQueryDto {
   @IsOptional()
   @IsIn(['user', 'config', 'announcement', 'beta_request'])
   targetType?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filtrar por usuario: lo que hizo como administrador o lo que le hicieron',
+  })
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
 
   @ApiPropertyOptional({ description: 'Fecha inicio (ISO 8601)' })
   @IsOptional()
