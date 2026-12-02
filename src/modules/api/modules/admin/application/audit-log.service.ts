@@ -47,6 +47,9 @@ export class AuditLogService {
     if (query.targetType) {
       qb.andWhere('al.targetType = :targetType', { targetType: query.targetType });
     }
+    if (query.userId) {
+      qb.andWhere('(al.adminId = :userId OR al.targetId = :userId)', { userId: query.userId });
+    }
     if (query.from) {
       qb.andWhere('al.createdAt >= :from', { from: new Date(query.from) });
     }
