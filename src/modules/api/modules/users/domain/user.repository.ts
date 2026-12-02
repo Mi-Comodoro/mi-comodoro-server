@@ -4,6 +4,8 @@ import { User } from './user.entity';
 
 export interface UserRepository {
   findAll(): Promise<User[]>;
+  findDistinctTimezones(): Promise<string[]>;
+  findIdsByTimezone(timezone: string): Promise<string[]>;
   save(user: Omit<User, 'userProfile' | 'id'>): Promise<User>;
   findByEmail(email: string): Promise<User | null>;
   findAuthById(id: string): Promise<User | null>;
