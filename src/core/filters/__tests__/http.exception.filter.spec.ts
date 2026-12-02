@@ -38,6 +38,34 @@ describe('GlobalHttpExceptionFilter', () => {
     return mockResponse;
   };
 
+  it('responde 413 cuando el cuerpo supera el límite', () => {
+    const res = callFilter(
+      Object.assign(new Error('request entity too large'), {
+        status: 413,
+        expose: true,
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(413);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 413, error: 'PayloadTooLarge' }),
+    );
+  });
+
+  it('responde 400 cuando el JSON del cuerpo es inválido', () => {
+    const res = callFilter(
+      Object.assign(new SyntaxError('Unexpected token'), {
+        statusCode: 400,
+        expose: true,
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('sigue respondiendo 500 ante un error interno cualquiera', () => {
+    const res = callFilter(new Error('boom'));
+    expect(res.status).toHaveBeenCalledWith(500);
+  });
+
   it('handles BadRequestException with status 400', () => {
     const res = callFilter(new BadRequestException('Invalid input'));
     expect(res.status).toHaveBeenCalledWith(400);
