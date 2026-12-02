@@ -321,18 +321,21 @@ export class BudgetService {
   @Cron('0 * * * *')
   async processMonthlyClosures(): Promise<void> {
     this.logger.info(this.context, 'Verificando cierres de presupuesto mensuales por zona horaria');
-    const users = await this.userRepository.findAll();
-    for (const user of users) {
-      const local = toZonedTime(new Date(), user.timezone ?? 'America/Bogota');
+    // Solo se cargan los usuarios de las zonas horarias que están ahora en el primer día del mes
+    const timezones = await this.userRepository.findDistinctTimezones();
+    for (const timezone of timezones) {
+      const local = toZonedTime(new Date(), timezone);
       const isStartOfDay = local.getHours() === 0 && local.getMinutes() < 5;
-      const isEndOfMonth = local.getDate() === 1;
-      if (isStartOfDay && isEndOfMonth) {
+      const isFirstOfMonth = local.getDate() === 1;
+      if (!isStartOfDay || !isFirstOfMonth) continue;
+      const userIds = await this.userRepository.findIdsByTimezone(timezone);
+      for (const userId of userIds) {
         try {
-          await this.autoClose(user.id, user.timezone ?? 'America/Bogota');
+          await this.autoClose(userId, timezone);
         } catch (err) {
           this.logger.error(
             this.context,
-            `Error en cierre automático para usuario ${user.id}: ${(err as Error).message}`,
+            `Error en cierre automático para usuario ${userId}: ${(err as Error).message}`,
           );
         }
       }

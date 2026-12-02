@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Repository, UpdateResult } from 'typeorm';
+import { ILike, IsNull, Repository, UpdateResult } from 'typeorm';
 
 import { getErrorMessage } from '@/common/helpers/error.helpers';
 import { LoggerProviderService } from '@/core/providers';
@@ -29,6 +29,23 @@ export class UserRepositoryImpl implements UserRepository {
       );
       throw error;
     }
+  }
+
+  async findDistinctTimezones(): Promise<string[]> {
+    const rows = await this.userRepository
+      .createQueryBuilder('u')
+      .select('DISTINCT u.timezone', 'timezone')
+      .where('u.nulled_at IS NULL')
+      .getRawMany<{ timezone: string | null }>();
+    return rows.map((r) => r.timezone ?? 'America/Bogota');
+  }
+
+  async findIdsByTimezone(timezone: string): Promise<string[]> {
+    const rows = await this.userRepository.find({
+      select: { id: true },
+      where: { timezone, nulledAt: IsNull() },
+    });
+    return rows.map((r) => r.id);
   }
 
   async save(user: Omit<User, 'userProfile'>): Promise<User> {

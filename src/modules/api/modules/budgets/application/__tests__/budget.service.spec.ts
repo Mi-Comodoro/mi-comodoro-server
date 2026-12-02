@@ -27,7 +27,11 @@ const mockAllocationRepo = { find: jest.fn(), findByBudgetId: jest.fn(), save: j
 const mockPlannedExpenseRepo = { findByBudget: jest.fn(), save: jest.fn() };
 const mockGoalsRepo = { find: jest.fn(), findById: jest.fn(), update: jest.fn() };
 const mockAccountRepo = { get: jest.fn() };
-const mockUserRepo = { findById: jest.fn() };
+const mockUserRepo = {
+  findById: jest.fn(),
+  findDistinctTimezones: jest.fn(),
+  findIdsByTimezone: jest.fn(),
+};
 const mockDataSource = { createQueryRunner: jest.fn() };
 const mockSystemConfig = { getNumber: jest.fn().mockResolvedValue(20) };
 const mockLogger = {
@@ -440,6 +444,41 @@ describe('BudgetService', () => {
 
       expect(mockAccountRepo.get).not.toHaveBeenCalled();
       expect(mockBudgetRepo.active).toHaveBeenCalledWith('b-1');
+    });
+  });
+
+  describe('processMonthlyClosures', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('solo carga y cierra a los usuarios de la zona que está en el día 1 a medianoche', async () => {
+      // 2026-12-01 00:02 en Bogotá (UTC-5) = 05:02 UTC; en Madrid ya son las 06:02
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockUserRepo.findDistinctTimezones.mockResolvedValue(['America/Bogota', 'Europe/Madrid']);
+      mockUserRepo.findIdsByTimezone.mockResolvedValue(['u1', 'u2']);
+      const autoClose = jest.spyOn(service, 'autoClose').mockResolvedValue(undefined);
+
+      await service.processMonthlyClosures();
+
+      expect(mockUserRepo.findIdsByTimezone).toHaveBeenCalledTimes(1);
+      expect(mockUserRepo.findIdsByTimezone).toHaveBeenCalledWith('America/Bogota');
+      expect(autoClose).toHaveBeenCalledWith('u1', 'America/Bogota');
+      expect(autoClose).toHaveBeenCalledWith('u2', 'America/Bogota');
+    });
+
+    it('no consulta usuarios fuera de ese momento y sigue si un cierre falla', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-15T05:02:00Z'));
+      mockUserRepo.findDistinctTimezones.mockResolvedValue(['America/Bogota']);
+      await service.processMonthlyClosures();
+      expect(mockUserRepo.findIdsByTimezone).not.toHaveBeenCalled();
+
+      jest.setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockUserRepo.findIdsByTimezone.mockResolvedValue(['u1', 'u2']);
+      const autoClose = jest
+        .spyOn(service, 'autoClose')
+        .mockRejectedValueOnce(new Error('falla'))
+        .mockResolvedValue(undefined);
+      await service.processMonthlyClosures();
+      expect(autoClose).toHaveBeenCalledTimes(2);
     });
   });
 });
