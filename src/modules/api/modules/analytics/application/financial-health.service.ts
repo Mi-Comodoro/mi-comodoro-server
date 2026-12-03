@@ -137,12 +137,34 @@ export class FinancialHealthService {
       cached.monthlyDebtPayments !== undefined &&
       cached.monthlyDebtPayments !== null
     ) {
-      this.logger.info(this.context, `Score reciente en cache para usuario ${userId}`);
-      const strategy = await findUserDebtBurdenStrategy(this.dataSource, userId);
-      return this.buildResponseFromCache(cached, strategy);
+      // El puntaje guardado vale una hora, pero la deuda puede cambiar dentro de ese rato (se registra una deuda,
+      // se paga una cuota): se compara con la actual y, si difiere, se recalcula en lugar de mostrar «Sin deudas»
+      const apSummary = await this.apService.getSummary(userId);
+      if (this.sameDebt(cached, apSummary)) {
+        this.logger.info(this.context, `Score reciente en cache para usuario ${userId}`);
+        const strategy = await findUserDebtBurdenStrategy(this.dataSource, userId);
+        return this.buildResponseFromCache(cached, strategy);
+      }
+      this.logger.info(
+        this.context,
+        `La deuda cambió: se recalcula el score del usuario ${userId}`,
+      );
+      return this.calculateScore(userId, apSummary);
     }
 
     return this.calculateScore(userId);
+  }
+
+  /** La deuda y las cuotas del puntaje guardado coinciden con las actuales */
+  private sameDebt(
+    cached: NonNullable<Awaited<ReturnType<FinancialHealthScoreRepository['findRecentByUserId']>>>,
+    apSummary: { totalDebt?: number; monthlyCommitments?: number },
+  ): boolean {
+    return (
+      roundMoney(Number(cached.totalDebt ?? 0)) === roundMoney(Number(apSummary.totalDebt ?? 0)) &&
+      roundMoney(Number(cached.monthlyDebtPayments ?? 0)) ===
+        roundMoney(Number(apSummary.monthlyCommitments ?? 0))
+    );
   }
 
   private buildResponseFromCache(
@@ -214,7 +236,10 @@ export class FinancialHealthService {
     };
   }
 
-  private async calculateScore(userId: string): Promise<HealthScoreFullResponse> {
+  private async calculateScore(
+    userId: string,
+    knownApSummary?: Awaited<ReturnType<AccountsPayableService['getSummary']>>,
+  ): Promise<HealthScoreFullResponse> {
     this.logger.info(this.context, `Calculando score financiero para usuario ${userId}`);
 
     try {
@@ -225,7 +250,7 @@ export class FinancialHealthService {
 
       const [allBudgets, apSummary] = await Promise.all([
         this.budgetRepository.findAllByFinancesId(finances.id),
-        this.apService.getSummary(userId),
+        knownApSummary ?? this.apService.getSummary(userId),
       ]);
 
       this.logger.info(
