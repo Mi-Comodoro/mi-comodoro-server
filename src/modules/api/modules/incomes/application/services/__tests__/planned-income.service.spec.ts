@@ -282,6 +282,26 @@ describe('PlannedIncomeService', () => {
       expect(result.plannedSavings).toHaveLength(1);
     });
 
+    it.each([
+      ['pendientes', null, 'pending'],
+      ['omitidos si el ahorro del presupuesto está pausado', new Date('2026-12-02'), 'skipped'],
+    ])('genera los ahorros %s', async (_label, savingsPausedAt, expectedStatus) => {
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, savingsPausedAt });
+      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
+      mockAccountRepo.findPrimaryByUserId.mockResolvedValue(null);
+      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
+      mockAllocationRepo.find.mockResolvedValue([
+        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
+      ]);
+      mockPlannedSavingRepo.saveMany.mockResolvedValue([{ id: 'ps-1' }]);
+
+      await service.createUnplannedIncome(validData);
+
+      expect(mockPlannedSavingRepo.saveMany).toHaveBeenCalledWith([
+        expect.objectContaining({ status: expectedStatus }),
+      ]);
+    });
+
     it('crea la transacción con los datos correctos', async () => {
       mockBudgetRepo.findById.mockResolvedValue(activeBudget);
       mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
