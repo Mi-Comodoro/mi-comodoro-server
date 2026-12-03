@@ -16,6 +16,7 @@ import { BudgetRepository } from '../../budgets/domain/repositories/budget.repos
 import { PlannedExpenseStatus } from '../../expenses/domain/expenses';
 import { PlannedExpenseRepository } from '../../expenses/domain/repositories/expense-planned.repository';
 import { FinancesRepository } from '../../finances/domain/repositories/finances.repository';
+import { PlannedIncomeRepository } from '../../incomes/domain/repositories/incomes-planned.repository';
 import { PlannedSavingRepository } from '../../savings/domain/repositories/planned.repository';
 import { PlannedSavingStatus } from '../../savings/domain/savings-planned';
 import { TransactionRepository } from '../../transactions/domain/repositories/transaction.repository';
@@ -112,6 +113,8 @@ export class FinancialHealthService {
     private readonly transactionRepository: TransactionRepository,
     private readonly apService: AccountsPayableService,
     private readonly dataSource: DataSource,
+    @Inject('PlannedIncomeRepository')
+    private readonly plannedIncomeRepository: PlannedIncomeRepository,
   ) {}
 
   async getOrCalculateScore(userId: string): Promise<HealthScoreFullResponse> {
@@ -290,7 +293,7 @@ export class FinancialHealthService {
 
       const money = getMoneyStrategy(finances.currency);
       const averaged = this.averagePillars(pillarsByBudget, money);
-      const avgMonthlyIncome = averaged.avgMonthlyIncome;
+      const avgMonthlyIncome = await this.resolveMonthlyIncome(pillarsByBudget, budgets, money);
       const debt = this.assessDebt(strategy, totalDebt, monthlyPayments, avgMonthlyIncome);
       const dti = debt.ratio.ratio;
       const debtScore = debt.score;
@@ -324,7 +327,7 @@ export class FinancialHealthService {
         'DTI:',
         dti,
         'ingresoAnual:',
-        averaged.avgMonthlyIncome * 12,
+        avgMonthlyIncome * 12,
       );
       console.log('[TOTAL]:', totalScore);
 
@@ -566,6 +569,31 @@ export class FinancialHealthService {
     else score = 0;
 
     return { score, excessPct };
+  }
+
+  /**
+   * Ingreso mensual con el que se mide la carga de deuda. Es el promedio de los presupuestos que ya recibieron
+   * ingresos: un mes recién abierto, sin nada recibido todavía, no dice nada y bajaba el promedio hasta marcar
+   * una carga crítica sin motivo. Si ninguno recibió ingresos, se usa lo esperado del presupuesto activo.
+   */
+  private async resolveMonthlyIncome(
+    pillars: PillarResult[],
+    budgets: Budget[],
+    money: MoneyStrategy,
+  ): Promise<number> {
+    const received = pillars.filter((p) => p.totalIncome > 0);
+    if (received.length > 0) {
+      return money.round(received.reduce((sum, p) => sum + p.totalIncome, 0) / received.length);
+    }
+
+    const current = budgets.find((b) => b.status === 'ACTIVE') ?? budgets[0];
+    if (!current?.id) return 0;
+    const expected = await this.plannedIncomeRepository.findByBudgetId(current.id);
+    return money.round(
+      expected
+        .filter((income) => income.status !== 'SKIPPED')
+        .reduce((sum, income) => sum + Number(income.amount ?? 0), 0),
+    );
   }
 
   /**

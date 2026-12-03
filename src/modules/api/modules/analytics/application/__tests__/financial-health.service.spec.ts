@@ -21,6 +21,11 @@ interface FinancialHealthCalculations {
     income: number,
     savings: number,
   ): { score: number; excessPct: number };
+  resolveMonthlyIncome(
+    pillars: { totalIncome: number }[],
+    budgets: { id?: string; status: string }[],
+    money: { round(value: number): number },
+  ): Promise<number>;
   assessDebt(
     strategy: DebtBurdenStrategy,
     totalDebt: number,
@@ -68,6 +73,7 @@ const mockPlannedSavingRepo = { findByBudget: jest.fn() };
 const mockTransactionRepo = { findByBudget: jest.fn(), getBudgetTotals: jest.fn() };
 const mockApService = { getSummary: jest.fn() };
 const mockDataSource = { query: jest.fn() };
+const mockPlannedIncomeRepo = { findByBudgetId: jest.fn() };
 
 describe('FinancialHealthService — pure calculation methods', () => {
   let svc: FinancialHealthCalculations;
@@ -85,6 +91,7 @@ describe('FinancialHealthService — pure calculation methods', () => {
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: AccountsPayableService, useValue: mockApService },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: 'PlannedIncomeRepository', useValue: mockPlannedIncomeRepo },
       ],
     }).compile();
 
@@ -257,6 +264,73 @@ describe('FinancialHealthService — pure calculation methods', () => {
       expect(result.score).toBe(7);
       expect(result.pillarLabel).toBe('Propia');
       expect(result.ratio.label).toBe('Propio');
+    });
+  });
+
+  // ─── resolveMonthlyIncome ──────────────────────────────────────────────────
+  describe('resolveMonthlyIncome', () => {
+    const money = { round: (v: number) => Math.round(v * 100) / 100 };
+
+    beforeEach(() => mockPlannedIncomeRepo.findByBudgetId.mockReset());
+
+    it('averages only the budgets that already received income', async () => {
+      // Mes recién abierto sin ingresos recibidos: antes bajaba el promedio a 2 M
+      const pillars = [{ totalIncome: 0 }, { totalIncome: 3_000_000 }, { totalIncome: 3_000_000 }];
+
+      const income = await svc.resolveMonthlyIncome(pillars, [], money);
+
+      expect(income).toBe(3_000_000);
+      expect(mockPlannedIncomeRepo.findByBudgetId).not.toHaveBeenCalled();
+    });
+
+    it('uses the single month with income when it is the only one', async () => {
+      expect(await svc.resolveMonthlyIncome([{ totalIncome: 4_500_000 }], [], money)).toBe(
+        4_500_000,
+      );
+    });
+
+    it('falls back to the expected income of the active budget when nothing was received', async () => {
+      mockPlannedIncomeRepo.findByBudgetId.mockResolvedValue([
+        { amount: 3_000_000, status: 'PENDING' },
+        { amount: 500_000, status: 'RECEIVED' },
+        { amount: 900_000, status: 'SKIPPED' },
+      ]);
+      const budgets = [
+        { id: 'closed', status: 'CLOSED' },
+        { id: 'active', status: 'ACTIVE' },
+      ];
+
+      const income = await svc.resolveMonthlyIncome([{ totalIncome: 0 }], budgets, money);
+
+      expect(income).toBe(3_500_000);
+      expect(mockPlannedIncomeRepo.findByBudgetId).toHaveBeenCalledWith('active');
+    });
+
+    it('uses the most recent budget when none is active', async () => {
+      mockPlannedIncomeRepo.findByBudgetId.mockResolvedValue([
+        { amount: 2_000_000, status: 'PENDING' },
+      ]);
+
+      const income = await svc.resolveMonthlyIncome(
+        [{ totalIncome: 0 }],
+        [{ id: 'latest', status: 'CLOSED' }],
+        money,
+      );
+
+      expect(income).toBe(2_000_000);
+      expect(mockPlannedIncomeRepo.findByBudgetId).toHaveBeenCalledWith('latest');
+    });
+
+    it('is zero without received income, expected income or budgets', async () => {
+      expect(await svc.resolveMonthlyIncome([{ totalIncome: 0 }], [], money)).toBe(0);
+      mockPlannedIncomeRepo.findByBudgetId.mockResolvedValue([]);
+      expect(
+        await svc.resolveMonthlyIncome(
+          [{ totalIncome: 0 }],
+          [{ id: 'b', status: 'ACTIVE' }],
+          money,
+        ),
+      ).toBe(0);
     });
   });
 
@@ -586,6 +660,7 @@ describe('FinancialHealthService — cache del puntaje', () => {
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: AccountsPayableService, useValue: mockApService },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: 'PlannedIncomeRepository', useValue: mockPlannedIncomeRepo },
       ],
     }).compile();
     service = module.get(FinancialHealthService);
