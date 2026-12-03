@@ -11,11 +11,13 @@ import { UserProfileEntity } from '@/modules/api/modules/user-profile/infrastruc
 import { UserEntity } from '@/modules/api/modules/users/infrastructure/database/user.entity';
 
 import { AdminAnnouncementsService } from './application/admin-announcements.service';
+import { AdminExportService } from './application/admin-export.service';
 import { AdminMetricsService } from './application/admin-metrics.service';
 import { AdminUsersService } from './application/admin-users.service';
 import { AuditLogService } from './application/audit-log.service';
 import { AdminAnnouncementsController } from './infrastructure/controller/admin-announcements.controller';
 import { AdminConfigController } from './infrastructure/controller/admin-config.controller';
+import { AdminExportController } from './infrastructure/controller/admin-export.controller';
 import { AdminMetricsController } from './infrastructure/controller/admin-metrics.controller';
 import { AdminUsersController } from './infrastructure/controller/admin-users.controller';
 import { AuditLogController } from './infrastructure/controller/audit-log.controller';
@@ -39,6 +41,7 @@ import { AdminAuditInterceptor } from './infrastructure/interceptors/admin-audit
   providers: [
     AdminUsersService,
     AdminMetricsService,
+    AdminExportService,
     AdminAnnouncementsService,
     AuditLogService,
     LoggerProviderService,
@@ -47,6 +50,7 @@ import { AdminAuditInterceptor } from './infrastructure/interceptors/admin-audit
   controllers: [
     AdminUsersController,
     AdminMetricsController,
+    AdminExportController,
     AdminConfigController,
     AdminAnnouncementsController,
     AuditLogController,
