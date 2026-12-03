@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 
@@ -86,7 +87,7 @@ export class TravelExpenseService {
         paidBy: userId,
         description: dto.description,
         amount: dto.amount,
-        expenseDate: new Date(dto.expenseDate),
+        expenseDate: parseDateOnly(dto.expenseDate),
         splitType: dto.splitType,
       });
       const savedExpense = await manager.save(expenseEntity);
@@ -189,7 +190,7 @@ export class TravelExpenseService {
     await this.expenseRepo.update(id, {
       ...(dto.description && { description: dto.description }),
       ...(dto.amount && { amount: dto.amount }),
-      ...(dto.expenseDate && { expenseDate: new Date(dto.expenseDate) }),
+      ...(dto.expenseDate && { expenseDate: parseDateOnly(dto.expenseDate) }),
     });
 
     if (dto.amount && expense.splitType === 'EQUAL') {

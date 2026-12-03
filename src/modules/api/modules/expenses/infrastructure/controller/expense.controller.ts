@@ -22,6 +22,7 @@ import {
 
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 import { LoggerProviderService } from '@/core/providers';
 
@@ -75,7 +76,7 @@ export class ExpenseController {
       categoryId: body.categoryId,
       description: body.description,
       budgetId: body.budgetId,
-      date: new Date(body.date),
+      date: parseDateOnly(body.date),
     });
   }
 
@@ -135,7 +136,7 @@ export class ExpenseController {
     const { dueDate, ...rest } = updateData;
     return await this.expenseService.updatePlannedExpense(id, user.userId, {
       ...rest,
-      ...(dueDate ? { dueDate: new Date(dueDate) } : {}),
+      ...(dueDate ? { dueDate: parseDateOnly(dueDate) } : {}),
     });
   }
 

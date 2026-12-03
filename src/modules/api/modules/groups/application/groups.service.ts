@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountsPayableService } from '@/modules/api/modules/accounts-payable/application/accounts-payable.service';
@@ -246,7 +247,7 @@ export class GroupsService {
       groupId,
       description: dto.description,
       amount: dto.amount,
-      dueDate: new Date(dto.dueDate),
+      dueDate: parseDateOnly(dto.dueDate),
       responsibleUserId: dto.responsibleUserId,
       status: 'planned',
     });
@@ -267,7 +268,7 @@ export class GroupsService {
     return this.expenseRepository.update(expenseId, {
       ...(dto.description && { description: dto.description }),
       ...(dto.amount !== undefined && { amount: dto.amount }),
-      ...(dto.dueDate && { dueDate: new Date(dto.dueDate) }),
+      ...(dto.dueDate && { dueDate: parseDateOnly(dto.dueDate) }),
       ...(dto.responsibleUserId && { responsibleUserId: dto.responsibleUserId }),
     });
   }

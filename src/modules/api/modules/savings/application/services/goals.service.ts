@@ -8,6 +8,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountRepository } from '@/modules/api/modules/accounts/domain/repositories/account.respository';
 import { BudgetRepository } from '@/modules/api/modules/budgets/domain/repositories/budget.repository';
@@ -295,7 +296,7 @@ export class GoalsService {
           budgetId,
           accountId: originAccountId,
           amount: dto.amount,
-          date: new Date(dto.date),
+          date: parseDateOnly(dto.date),
           status: PlannedSavingStatus.COMPLETED,
           completedAt: new Date(),
         }),
@@ -316,7 +317,7 @@ export class GoalsService {
         categoryId: savingsCategory.id,
         accountId: goal.accountId ?? undefined,
         toAccountId: goal.accountId ?? undefined,
-        transactionDate: new Date(dto.date),
+        transactionDate: parseDateOnly(dto.date),
         savingGoalId: goalId,
       });
 
@@ -387,7 +388,7 @@ export class GoalsService {
       budgetId: budget.id,
       categoryId: category.id,
       accountId: goal.accountId ?? undefined,
-      transactionDate: new Date(date),
+      transactionDate: parseDateOnly(date),
       savingGoalId: goalId,
     });
 
