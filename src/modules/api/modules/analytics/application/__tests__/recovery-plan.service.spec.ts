@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { LoggerProviderService } from '@/core/providers';
 
 import { PlannedExpenseStatus } from '../../../expenses/domain/expenses';
+import { GoalWithdrawalService } from '../../../savings/application/services/goal-withdrawal.service';
 import { FinancialHealthService } from '../financial-health.service';
 import { RecoveryPlanService } from '../recovery-plan.service';
 
@@ -26,7 +27,8 @@ const mockDataSource = {
   manager: mockManager,
   transaction: jest.fn((fn: (manager: typeof mockManager) => unknown) => fn(mockManager)),
 };
-const mockTransactionRepo = { getGoalSummary: jest.fn() };
+const mockTransactionRepo = { getGoalSummary: jest.fn(), sumEmergencyWithdrawals: jest.fn() };
+const mockWithdrawal = { withdrawFromEmergencyGoal: jest.fn() };
 
 const debtRatio = (overrides: object = {}) => ({
   ratio: 55,
@@ -65,6 +67,7 @@ describe('RecoveryPlanService', () => {
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: FinancialHealthService, useValue: mockHealth },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: GoalWithdrawalService, useValue: mockWithdrawal },
         { provide: 'FinancesRepository', useValue: mockFinancesRepo },
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'PlannedExpenseRepository', useValue: mockExpenseRepo },
@@ -80,6 +83,7 @@ describe('RecoveryPlanService', () => {
       savingsPausedAt: null,
     });
     mockManager.update.mockResolvedValue({ affected: 0 });
+    mockTransactionRepo.sumEmergencyWithdrawals.mockResolvedValue(0);
     mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'f1' });
     mockBudgetRepo.findAllByFinancesId.mockResolvedValue([]);
     mockExpenseRepo.findByBudget.mockResolvedValue([]);
@@ -212,7 +216,9 @@ describe('RecoveryPlanService', () => {
     expect(plan.emergencyFund.coverageMonths).toBe(2);
     // ingreso 3 M frente a un mínimo de 3 M: no hay faltante
     expect(plan.emergencyFund.shortfallMonths).toBeNull();
-    expect(plan.emergencyFund.goals).toEqual([{ id: 'g1', name: 'Fondo', balance: 6_000_000 }]);
+    expect(plan.emergencyFund.goals).toEqual([
+      { id: 'g1', name: 'Fondo', balance: 6_000_000, maxWithdrawal: 0 },
+    ]);
   });
 
   it('says how many months of the shortfall the fund covers', async () => {
@@ -238,6 +244,8 @@ describe('RecoveryPlanService', () => {
       balance: 0,
       coverageMonths: null,
       shortfallMonths: null,
+      withdrawnThisMonth: 0,
+      maxWithdrawal: 0,
       goals: [],
     });
   });
@@ -383,6 +391,128 @@ describe('RecoveryPlanService', () => {
       const result = await service.setSavingsPaused('u1', 'b1', false);
       expect(result).toMatchObject({ savingsPaused: false, skippedSavings: 0 });
       expect(mockManager.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('what can be withdrawn from the emergency fund', () => {
+    const fund = (balance: number) => {
+      mockGoalsRepo.find.mockResolvedValue([
+        { id: 'g1', name: 'Fondo', reason: 'emergency', isActive: true, accountId: 'a1' },
+      ]);
+      mockTransactionRepo.getGoalSummary.mockResolvedValue({
+        totalSavings: balance,
+        totalInterest: 0,
+      });
+    };
+
+    it('limits it to the monthly shortfall when the fund has more', async () => {
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 2_000_000 })]);
+      fund(5_000_000);
+
+      const plan = await service.getPlan('u1');
+
+      expect(plan.incomeAfterMinimum).toBe(-500_000);
+      expect(plan.emergencyFund.maxWithdrawal).toBe(500_000);
+      expect(plan.emergencyFund.goals[0].maxWithdrawal).toBe(500_000);
+    });
+
+    it('limits it to the fund balance when the shortfall is bigger', async () => {
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 2_000_000 })]);
+      fund(200_000);
+
+      expect((await service.getPlan('u1')).emergencyFund.maxWithdrawal).toBe(200_000);
+    });
+
+    it('subtracts what was already withdrawn this month', async () => {
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 2_000_000 })]);
+      fund(5_000_000);
+      mockTransactionRepo.sumEmergencyWithdrawals.mockResolvedValue(300_000);
+
+      const { emergencyFund } = await service.getPlan('u1');
+
+      expect(emergencyFund.withdrawnThisMonth).toBe(300_000);
+      expect(emergencyFund.maxWithdrawal).toBe(200_000);
+    });
+
+    it('is zero when the income already covers the minimum', async () => {
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 100_000 })]);
+      fund(5_000_000);
+
+      expect((await service.getPlan('u1')).emergencyFund.maxWithdrawal).toBe(0);
+    });
+
+    it('is zero when the load is high but not critical', async () => {
+      mockHealth.getOrCalculateScore.mockResolvedValue({
+        debtRatio: debtRatio({ level: 'high' }),
+      });
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 2_000_000 })]);
+      fund(5_000_000);
+
+      expect((await service.getPlan('u1')).emergencyFund.maxWithdrawal).toBe(0);
+    });
+  });
+
+  describe('withdrawFromEmergencyFund', () => {
+    const params = {
+      budgetId: 'b1',
+      goalId: 'g1',
+      amount: 300_000,
+      reason: 'No alcanza para el arriendo',
+    };
+
+    beforeEach(() => {
+      // mínimo 3,5 M frente a un ingreso de 3 M: faltan 500.000
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 2_000_000 })]);
+      mockWithdrawal.withdrawFromEmergencyGoal.mockResolvedValue({
+        withdrawn: 300_000,
+        balanceAfter: 700_000,
+        remainingThisMonth: 200_000,
+      });
+    });
+
+    it.each(['none', 'unknown', 'low', 'manageable', 'moderate', 'high'])(
+      'refuses at level %s: only critical allows it',
+      async (level) => {
+        mockHealth.getOrCalculateScore.mockResolvedValue({ debtRatio: debtRatio({ level }) });
+
+        await expect(service.withdrawFromEmergencyFund('u1', params)).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(mockWithdrawal.withdrawFromEmergencyGoal).not.toHaveBeenCalled();
+      },
+    );
+
+    it('only works on the active budget', async () => {
+      await expect(
+        service.withdrawFromEmergencyFund('u1', { ...params, budgetId: 'other' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockWithdrawal.withdrawFromEmergencyGoal).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the income already covers the minimum', async () => {
+      mockExpenseRepo.findByBudget.mockResolvedValue([expense({ expectedAmount: 100_000 })]);
+
+      await expect(service.withdrawFromEmergencyFund('u1', params)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockWithdrawal.withdrawFromEmergencyGoal).not.toHaveBeenCalled();
+    });
+
+    it('delegates with the shortfall as the monthly cap and a trimmed reason', async () => {
+      const result = await service.withdrawFromEmergencyFund('u1', {
+        ...params,
+        reason: '  No alcanza para el arriendo  ',
+      });
+
+      expect(mockWithdrawal.withdrawFromEmergencyGoal).toHaveBeenCalledWith({
+        userId: 'u1',
+        goalId: 'g1',
+        budgetId: 'b1',
+        amount: 300_000,
+        reason: 'No alcanza para el arriendo',
+        monthlyCap: 500_000,
+      });
+      expect(result.withdrawn).toBe(300_000);
     });
   });
 });

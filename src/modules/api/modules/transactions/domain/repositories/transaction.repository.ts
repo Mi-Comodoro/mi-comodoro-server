@@ -28,5 +28,8 @@ export interface TransactionRepository {
     userId: string,
     accountId: string,
     goalName: string,
+    manager?: EntityManager,
   ): Promise<GoalSummary>;
+  /** Total retirado del fondo de emergencia en el presupuesto, como número positivo */
+  sumEmergencyWithdrawals(budgetId: string, manager?: EntityManager): Promise<number>;
 }

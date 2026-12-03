@@ -13,6 +13,7 @@ import {
 } from 'typeorm';
 
 import { BudgetTotals } from '../../domain/budget-balance';
+import { EMERGENCY_WITHDRAWAL_SOURCE } from '../../domain/emergency-withdrawal';
 import {
   GoalSummary,
   TransactionRepository,
@@ -144,12 +145,17 @@ export class TransactionRepositoryImpl implements TransactionRepository {
     userId: string,
     accountId: string,
     goalName: string,
+    manager?: EntityManager,
   ): Promise<GoalSummary> {
     // Interest from completePlannedSaving was historically saved without savingGoalId.
     // Include those orphaned transactions by matching on user + account + source pattern.
     const orphanedInterestSource = `Interés: ${goalName}`;
 
-    const rows = await this.transactionRepository
+    // Con un manager la suma se lee dentro de la transacción que ya bloqueó la meta
+    const repository = manager
+      ? manager.getRepository(TransactionEntity)
+      : this.transactionRepository;
+    const rows = await repository
       .createQueryBuilder('t')
       .select('t.type', 'type')
       .addSelect('SUM(t.amount)', 'total')
@@ -176,5 +182,21 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       totalSavings: map.get('savings') ?? 0,
       totalInterest: map.get('interest') ?? 0,
     };
+  }
+
+  async sumEmergencyWithdrawals(budgetId: string, manager?: EntityManager): Promise<number> {
+    const repository = manager
+      ? manager.getRepository(TransactionEntity)
+      : this.transactionRepository;
+    const row = await repository
+      .createQueryBuilder('t')
+      .select('COALESCE(SUM(-t.amount), 0)', 'total')
+      .where('t.budget_id = :budgetId', { budgetId })
+      .andWhere('t.nulled_at IS NULL')
+      .andWhere("t.type = 'savings'")
+      .andWhere('t.amount < 0')
+      .andWhere('t.source LIKE :source', { source: `${EMERGENCY_WITHDRAWAL_SOURCE}%` })
+      .getRawOne<{ total: string }>();
+    return Number(row?.total ?? 0);
   }
 }
