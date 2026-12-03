@@ -9,6 +9,7 @@ import { AddAccountDeletion20260610000007 } from './migrations/20260610000007-Ad
 import { AddBetaAccessRequests20260610000008 } from './migrations/20260610000008-AddBetaAccessRequests';
 import { SeedBetaAccessConfig20260610000009 } from './migrations/20260610000009-SeedBetaAccessConfig';
 import { HealthScoreMoneyColumns20260610000010 } from './migrations/20260610000010-HealthScoreMoneyColumns';
+import { HealthScoreDebtInputs20260610000011 } from './migrations/20260610000011-HealthScoreDebtInputs';
 
 /**
  * Migraciones que la aplicación aplica al arrancar (cuando migrationsRun está activo).
@@ -27,4 +28,5 @@ export const MIGRATIONS = [
   AddBetaAccessRequests20260610000008,
   SeedBetaAccessConfig20260610000009,
   HealthScoreMoneyColumns20260610000010,
+  HealthScoreDebtInputs20260610000011,
 ];
