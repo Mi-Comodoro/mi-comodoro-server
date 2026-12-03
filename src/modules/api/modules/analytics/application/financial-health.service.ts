@@ -155,6 +155,11 @@ export class FinancialHealthService {
     return this.calculateScore(userId);
   }
 
+  /** Vence el puntaje guardado: lo usan los cambios que mueven el ahorro (retiro del fondo, pausa) */
+  async invalidateCache(userId: string): Promise<void> {
+    await this.scoreRepository.expireRecentByUserId(userId);
+  }
+
   /** La deuda y las cuotas del puntaje guardado coinciden con las actuales */
   private sameDebt(
     cached: NonNullable<Awaited<ReturnType<FinancialHealthScoreRepository['findRecentByUserId']>>>,

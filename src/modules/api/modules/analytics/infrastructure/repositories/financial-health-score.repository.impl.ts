@@ -43,4 +43,15 @@ export class FinancialHealthScoreRepositoryImpl implements FinancialHealthScoreR
 
     return entity ?? null;
   }
+
+  async expireRecentByUserId(userId: string): Promise<void> {
+    const oneHourMs = 60 * 60 * 1000;
+    await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ calculatedAt: () => `calculated_at - interval '1 hour'` })
+      .where('user_id = :userId', { userId })
+      .andWhere('calculated_at > :since', { since: new Date(Date.now() - oneHourMs) })
+      .execute();
+  }
 }

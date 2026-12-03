@@ -200,7 +200,7 @@ export class RecoveryPlanService {
       );
     }
 
-    return this.goalWithdrawalService.withdrawFromEmergencyGoal({
+    const result = await this.goalWithdrawalService.withdrawFromEmergencyGoal({
       userId,
       goalId: params.goalId,
       budgetId: params.budgetId,
@@ -208,6 +208,8 @@ export class RecoveryPlanService {
       reason: params.reason.trim(),
       monthlyCap: -plan.incomeAfterMinimum,
     });
+    await this.financialHealthService.invalidateCache(userId);
+    return result;
   }
 
   /**
@@ -244,6 +246,7 @@ export class RecoveryPlanService {
         { id: budgetId },
         { savingsPausedAt: null },
       );
+      await this.financialHealthService.invalidateCache(userId);
       this.logger.info(this.context, `Ahorro reactivado en el presupuesto ${budgetId}`);
       return { savingsPaused: false, savingsPausedAt: null, skippedSavings: 0 };
     }
@@ -267,6 +270,7 @@ export class RecoveryPlanService {
       return result.affected ?? 0;
     });
 
+    await this.financialHealthService.invalidateCache(userId);
     this.logger.info(
       this.context,
       `Ahorro pausado en el presupuesto ${budgetId}: ${skippedSavings} ahorros pendientes omitidos`,
