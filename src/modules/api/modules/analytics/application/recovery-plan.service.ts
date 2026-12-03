@@ -16,6 +16,10 @@ import { BudgetEntity } from '../../budgets/infrastructure/database/entities/bud
 import { PlannedExpenseStatus } from '../../expenses/domain/expenses';
 import { PlannedExpenseRepository } from '../../expenses/domain/repositories/expense-planned.repository';
 import { FinancesRepository } from '../../finances/domain/repositories/finances.repository';
+import {
+  type EmergencyWithdrawalResult,
+  GoalWithdrawalService,
+} from '../../savings/application/services/goal-withdrawal.service';
 import { GoalsRepository } from '../../savings/domain/repositories/goals.repository';
 import { PlannedSavingStatus } from '../../savings/domain/savings-planned';
 import { PlannedSavingEntity } from '../../savings/infrastructure/database/entities/saving-planned.entity';
@@ -57,11 +61,22 @@ export interface RecoveryPlanResponse {
     coverageMonths: number | null;
     /** Meses del faltante que cubre el fondo; nulo si el ingreso ya alcanza para el mínimo */
     shortfallMonths: number | null;
-    goals: { id: string; name: string; balance: number }[];
+    /** Ya retirado del fondo este mes en este presupuesto */
+    withdrawnThisMonth: number;
+    /** Lo máximo que se puede retirar ahora: 0 si no está habilitado o no hay faltante */
+    maxWithdrawal: number;
+    goals: { id: string; name: string; balance: number; maxWithdrawal: number }[];
   };
 }
 
-const EMPTY_FUND = { balance: 0, coverageMonths: null, shortfallMonths: null, goals: [] };
+const EMPTY_FUND = {
+  balance: 0,
+  coverageMonths: null,
+  shortfallMonths: null,
+  withdrawnThisMonth: 0,
+  maxWithdrawal: 0,
+  goals: [],
+};
 
 export interface SavingsPauseResult {
   savingsPaused: boolean;
@@ -82,6 +97,7 @@ export class RecoveryPlanService {
     private readonly logger: LoggerProviderService,
     private readonly financialHealthService: FinancialHealthService,
     private readonly dataSource: DataSource,
+    private readonly goalWithdrawalService: GoalWithdrawalService,
     @Inject('FinancesRepository') private readonly financesRepository: FinancesRepository,
     @Inject('BudgetRepository') private readonly budgetRepository: BudgetRepository,
     @Inject('PlannedExpenseRepository')
@@ -150,10 +166,47 @@ export class RecoveryPlanService {
       })),
       emergencyFund: await this.getEmergencyFund(
         userId,
+        budget?.id ?? null,
         survivalMinimum,
         roundMoney(debtRatio.monthlyIncome - survivalMinimum),
+        level === 'critical',
       ),
     };
+  }
+
+  /**
+   * Usa el fondo de emergencia para cubrir lo que falta del mínimo de supervivencia. Solo con la carga de deuda
+   * crítica, solo en el presupuesto activo, solo si el ingreso no alcanza para el mínimo y hasta ese faltante
+   * (descontando lo ya retirado este mes). El retiro lo registra el servicio de metas, de forma atómica.
+   */
+  async withdrawFromEmergencyFund(
+    userId: string,
+    params: { budgetId: string; goalId: string; amount: number; reason: string },
+  ): Promise<EmergencyWithdrawalResult> {
+    const plan = await this.getPlan(userId);
+
+    if (!plan.actionsEnabled) {
+      throw new ForbiddenException(
+        'Usar el fondo de emergencia solo está disponible cuando la carga de deuda es crítica.',
+      );
+    }
+    if (plan.budgetId !== params.budgetId) {
+      throw new BadRequestException('Solo puedes usar el fondo para tu presupuesto activo.');
+    }
+    if (plan.incomeAfterMinimum >= 0) {
+      throw new BadRequestException(
+        'Tu ingreso ya cubre el mínimo de supervivencia: no hace falta usar el fondo de emergencia.',
+      );
+    }
+
+    return this.goalWithdrawalService.withdrawFromEmergencyGoal({
+      userId,
+      goalId: params.goalId,
+      budgetId: params.budgetId,
+      amount: params.amount,
+      reason: params.reason.trim(),
+      monthlyCap: -plan.incomeAfterMinimum,
+    });
   }
 
   /**
@@ -236,8 +289,10 @@ export class RecoveryPlanService {
   /** Saldo de las metas de emergencia activas: aportes más intereses */
   private async getEmergencyFund(
     userId: string,
+    budgetId: string | null,
     survivalMinimum: number,
     incomeAfterMinimum: number,
+    actionsEnabled: boolean,
   ): Promise<RecoveryPlanResponse['emergencyFund']> {
     const goals = (await this.goalsRepository.find(userId)).filter(
       (goal) => goal.reason === 'emergency' && goal.isActive && goal.id,
@@ -260,6 +315,19 @@ export class RecoveryPlanService {
       }),
     );
 
+    // Lo que se puede retirar: solo con la carga crítica y hasta el faltante del mes, descontando lo ya retirado
+    const withdrawnThisMonth = budgetId
+      ? roundMoney(await this.transactionRepository.sumEmergencyWithdrawals(budgetId))
+      : 0;
+    const remainingShortfall =
+      actionsEnabled && budgetId && incomeAfterMinimum < 0
+        ? Math.max(0, roundMoney(-incomeAfterMinimum - withdrawnThisMonth))
+        : 0;
+    const goalsWithMax = withBalance.map((goal) => ({
+      ...goal,
+      maxWithdrawal: roundMoney(Math.max(0, Math.min(goal.balance, remainingShortfall))),
+    }));
+
     const balance = roundMoney(withBalance.reduce((sum, g) => sum + g.balance, 0));
     return {
       balance,
@@ -267,7 +335,9 @@ export class RecoveryPlanService {
         survivalMinimum > 0 ? Math.round((balance / survivalMinimum) * 10) / 10 : null,
       shortfallMonths:
         incomeAfterMinimum < 0 ? Math.round((balance / -incomeAfterMinimum) * 10) / 10 : null,
-      goals: withBalance,
+      withdrawnThisMonth,
+      maxWithdrawal: Math.max(0, ...goalsWithMax.map((goal) => goal.maxWithdrawal)),
+      goals: goalsWithMax,
     };
   }
 }
