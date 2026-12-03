@@ -9,7 +9,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { DecodedIdToken, getAuth } from 'firebase-admin/auth';
 
 import { AccountType } from '@/common/enums/account-type.enum';
 import {
@@ -217,7 +217,17 @@ export class AuthService {
       onboarding: '',
     };
     const { idToken, name } = data;
-    const decodedToken = await getAuth().verifyIdToken(idToken);
+    let decodedToken: DecodedIdToken;
+    try {
+      decodedToken = await getAuth().verifyIdToken(idToken);
+    } catch (error) {
+      // Solo el código del error: el mensaje de Firebase puede traer fragmentos del token
+      const code = (error as { code?: string }).code ?? 'sin código';
+      this.logger.warn(this.context, `Token de Google rechazado (${code})`);
+      throw new UnauthorizedException(
+        'La sesión de Google no es válida o venció. Inicia sesión de nuevo.',
+      );
+    }
     const user = (await this.userRepository.findByEmail(decodedToken.email!)) as User;
     if (!user) {
       // Cuenta nueva con Google: también requiere la autorización previa
