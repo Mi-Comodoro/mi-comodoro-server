@@ -10,7 +10,10 @@ export type AuditAction =
   | 'CONFIG_UPDATED'
   | 'ANNOUNCEMENT_SENT'
   | 'BETA_ACCESS_APPROVED'
-  | 'BETA_ACCESS_REJECTED';
+  | 'BETA_ACCESS_REJECTED'
+  | 'ADMIN_ACTION'
+  | 'ADMIN_ACTION_FAILED'
+  | 'ADMIN_DATA_READ';
 
 export type AuditTargetType = 'user' | 'config' | 'announcement' | 'beta_request';
 

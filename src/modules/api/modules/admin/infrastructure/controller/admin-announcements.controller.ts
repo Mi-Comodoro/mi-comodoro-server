@@ -15,6 +15,7 @@ import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AdminAnnouncementsService } from '../../application/admin-announcements.service';
+import { AuditedByService } from '../decorators/audit.decorator';
 import {
   AnnouncementItemDto,
   AnnouncementPreviewQueryDto,
@@ -51,6 +52,7 @@ export class AdminAnnouncementsController {
   }
 
   @Post()
+  @AuditedByService()
   @ApiOperation({ summary: 'Enviar anuncio a un segmento de usuarios' })
   @ApiOkResponse({ description: 'Anuncio enviado', type: AnnouncementResponseDto })
   @ApiForbiddenResponse({ description: 'Requiere rol ADMIN o SUPER_ADMIN' })

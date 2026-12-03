@@ -25,6 +25,7 @@ import { AdminGuard } from '@/common/guards/admin.guard';
 import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 
 import { AuditLogService } from '../../../admin/application/audit-log.service';
+import { AuditedByService } from '../../../admin/infrastructure/decorators/audit.decorator';
 import { BetaAccessService } from '../../application/services/beta-access.service';
 import { ListBetaRequestsQueryDto } from '../dto/beta-access.dto';
 
@@ -56,6 +57,7 @@ export class AdminBetaAccessController {
   }
 
   @Post(':id/approve')
+  @AuditedByService()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
@@ -84,6 +86,7 @@ export class AdminBetaAccessController {
   }
 
   @Post(':id/reject')
+  @AuditedByService()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Rechazar una solicitud (se borra a los 30 días)' })
   @ApiParam({ name: 'id', type: String })

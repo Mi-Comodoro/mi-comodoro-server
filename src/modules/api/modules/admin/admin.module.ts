@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
@@ -20,6 +21,7 @@ import { AdminUsersController } from './infrastructure/controller/admin-users.co
 import { AuditLogController } from './infrastructure/controller/audit-log.controller';
 import { AnnouncementEntity } from './infrastructure/database/entities/announcement.entity';
 import { AuditLogEntity } from './infrastructure/database/entities/audit-log.entity';
+import { AdminAuditInterceptor } from './infrastructure/interceptors/admin-audit.interceptor';
 
 @Module({
   imports: [
@@ -40,6 +42,7 @@ import { AuditLogEntity } from './infrastructure/database/entities/audit-log.ent
     AdminAnnouncementsService,
     AuditLogService,
     LoggerProviderService,
+    { provide: APP_INTERCEPTOR, useClass: AdminAuditInterceptor },
   ],
   controllers: [
     AdminUsersController,
