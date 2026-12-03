@@ -47,10 +47,13 @@ export interface DebtBurdenLimits {
 }
 
 /**
- * Límites de referencia: 30 % y 40 % son los niveles que el FMI cita como «riesgoso» y «vulnerable» para la carga
- * financiera de los hogares (así los recoge el Banco de la República) y los que usan los bancos colombianos para
- * clasificar la relación cuotas/ingresos: de 30 a 40 % moderado, más de 40 % riesgoso. El 20 % y el 50 % son
- * subdivisiones propias de Mi Comodoro, sin fuente: orientan, no son una norma.
+ * Límites de referencia. Qué está comprobado y qué no:
+ * - 30 % y 40 %: es la clasificación de la relación cuotas/ingreso mensual que publica el blog de educación
+ *   financiera de Bancolombia (leída): de 0 a 30 % ideal, de 30 a 40 % moderado, más de 40 % riesgoso. Es una guía
+ *   de un banco, no una norma. Un resumen de prensa de 2017 atribuye 30 % y 40 % al FMI como niveles «riesgosos» y
+ *   «vulnerables» de la carga financiera; esa atribución NO se pudo verificar en una fuente original.
+ * - 20 % y 50 %: subdivisiones propias de Mi Comodoro, sin fuente.
+ * Orientan al usuario; no son una norma de crédito. Ver docs/FINANCIAL-TECHNIQUES.md en el dashboard.
  */
 const REFERENCE_LIMITS: DebtBurdenLimits = { low: 20, manageable: 30, moderate: 40, high: 50 };
 
