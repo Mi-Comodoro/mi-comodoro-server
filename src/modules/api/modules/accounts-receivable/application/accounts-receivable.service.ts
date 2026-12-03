@@ -1,5 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { LoggerProviderService } from '@/core/providers';
 
 import type { AccountReceivable } from '../domain/account-receivable';
@@ -44,7 +45,7 @@ export class AccountsReceivableService {
       debtor: dto.debtor,
       originalAmount: dto.originalAmount,
       currentBalance: dto.originalAmount,
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+      dueDate: dto.dueDate ? parseDateOnly(dto.dueDate) : undefined,
       status: 'pending',
       nulledAt: null,
     });
@@ -66,7 +67,7 @@ export class AccountsReceivableService {
       description: dto.description,
       debtor: dto.debtor,
       originalAmount: dto.originalAmount,
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+      dueDate: dto.dueDate ? parseDateOnly(dto.dueDate) : undefined,
     });
 
     if (!updated) {
@@ -94,7 +95,7 @@ export class AccountsReceivableService {
     await this.repository.registerCollection(
       id,
       dto.amount,
-      new Date(dto.collectionDate),
+      parseDateOnly(dto.collectionDate),
       dto.notes,
     );
   }

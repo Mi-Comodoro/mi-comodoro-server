@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsDate,
@@ -14,7 +14,9 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-import { GOAL_REASONS } from '../../domain/goal-reasons';
+import { transformDateOnly } from '@/common/helpers/date.helpers';
+
+import { GOAL_REASON_INVALID_MESSAGE, GOAL_REASONS } from '../../domain/goal-reasons';
 import { GoalStatus, SavingGoal } from '../../domain/savings-goals';
 
 export class SavingsGoalsCreateDto implements SavingGoal {
@@ -30,7 +32,7 @@ export class SavingsGoalsCreateDto implements SavingGoal {
   })
   @IsString()
   @IsNotEmpty()
-  @IsIn(GOAL_REASONS, { message: `reason must be one of: ${GOAL_REASONS.join(', ')}` })
+  @IsIn(GOAL_REASONS, { message: GOAL_REASON_INVALID_MESSAGE })
   reason: string;
 
   @ApiProperty({ example: 5000, description: 'Monto total (opcional)', required: false })
@@ -41,7 +43,7 @@ export class SavingsGoalsCreateDto implements SavingGoal {
 
   @ApiProperty({ example: '2025-12-31', description: 'Fecha objetivo (opcional)', required: false })
   @ValidateIf((o) => o.targetDate !== undefined && o.targetDate !== null)
-  @Type(() => Date)
+  @Transform(transformDateOnly)
   @IsDate()
   @MinDate(new Date())
   targetDate?: Date;

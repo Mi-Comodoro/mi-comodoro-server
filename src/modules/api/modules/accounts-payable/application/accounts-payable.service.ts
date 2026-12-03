@@ -112,7 +112,12 @@ export class AccountsPayableService {
     if (!existing) {
       throw new NotFoundException('Account payable not found');
     }
-    await this.repository.registerPayment(id, dto.amount, new Date(dto.paymentDate), dto.notes);
+    await this.repository.registerPayment(
+      id,
+      dto.amount,
+      parseDateOnly(dto.paymentDate),
+      dto.notes,
+    );
 
     if (existing.linkedCxcId) {
       try {
@@ -121,7 +126,7 @@ export class AccountsPayableService {
           await this.arService.autoCollect(
             existing.linkedCxcId,
             dto.amount,
-            new Date(dto.paymentDate),
+            parseDateOnly(dto.paymentDate),
             dto.notes,
           );
           await this.notificationsService.createNotification(

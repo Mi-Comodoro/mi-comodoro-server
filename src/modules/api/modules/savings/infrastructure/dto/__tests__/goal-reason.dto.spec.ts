@@ -36,6 +36,21 @@ describe('goal reason validation', () => {
     });
   });
 
+  describe('target date', () => {
+    it('keeps the day sent in any timezone', () => {
+      const dto = plainToInstance(SavingsGoalsCreateDto, { targetDate: '2099-12-20' });
+      const date = dto.targetDate as Date;
+
+      expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2099, 11, 20]);
+    });
+
+    it('keeps the day sent on update and allows null', () => {
+      const dto = plainToInstance(UpdateGoalDto, { targetDate: '2099-12-20' });
+      expect((dto.targetDate as Date).getDate()).toBe(20);
+      expect(plainToInstance(UpdateGoalDto, { targetDate: null }).targetDate).toBeNull();
+    });
+  });
+
   describe('update', () => {
     it('accepts a valid reason', async () => {
       expect(await reasonErrors(plainToInstance(UpdateGoalDto, { reason: 'school' }))).toHaveLength(

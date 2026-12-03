@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AccountRepository } from '../../../accounts/domain/repositories/account.respository';
@@ -98,7 +99,7 @@ export class ExpenseService {
       categoryId: dto.categoryId,
       name: dto.name,
       expectedAmount: dto.expectedAmount,
-      dueDate: new Date(dto.dueDate),
+      dueDate: parseDateOnly(dto.dueDate),
       status: dto.status,
       isEssential: dto.isEssential,
       notes: dto.notes,

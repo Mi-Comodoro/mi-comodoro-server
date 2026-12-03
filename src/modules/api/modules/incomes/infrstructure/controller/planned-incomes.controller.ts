@@ -22,6 +22,7 @@ import {
 
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 import { LoggerProviderService } from '@/core/providers';
 
@@ -72,7 +73,7 @@ export class PlannedIncomeController {
       amount: body.amount,
       source: body.source,
       budgetId: body.budgetId,
-      date: new Date(body.date),
+      date: parseDateOnly(body.date),
     });
   }
 

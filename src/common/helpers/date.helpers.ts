@@ -11,3 +11,7 @@ export const parseDateOnly = (value: string): Date => {
   if (!match) return new Date(value);
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 };
+
+/** Para `@Transform` de class-transformer: un texto se convierte con `parseDateOnly`; lo demás (null, Date) pasa igual. */
+export const transformDateOnly = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? parseDateOnly(value) : value;

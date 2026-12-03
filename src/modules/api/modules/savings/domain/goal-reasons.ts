@@ -20,3 +20,6 @@ export type GoalReason = (typeof GOAL_REASONS)[number];
 
 /** El motivo del fondo de emergencia, el único del que se puede retirar en el plan de recuperación */
 export const EMERGENCY_GOAL_REASON: GoalReason = 'emergency';
+
+/** Mensaje de validación (en español) cuando el motivo de una meta no es válido; lista las claves permitidas */
+export const GOAL_REASON_INVALID_MESSAGE = `El motivo de la meta no es válido. Los motivos permitidos son: ${GOAL_REASONS.join(', ')}`;
