@@ -12,12 +12,16 @@
 
 export type DebtBurdenBadge = 'success' | 'primary' | 'warning' | 'danger';
 
+/** Nivel de la carga, de menor a mayor. «high» y «critical» son los que activan el plan de recuperación */
+export type DebtBurdenLevel = 'low' | 'manageable' | 'moderate' | 'high' | 'critical';
+
 export interface DebtBurdenAssessment {
   /** Cuotas mensuales sobre ingreso mensual, en % y con 2 decimales */
   ratio: number;
   /** Puntos del pilar, de 0 a 25 */
   score: number;
   badge: DebtBurdenBadge;
+  level: DebtBurdenLevel;
   /** Etiqueta del indicador: Excelente, Saludable, Atención, Alto riesgo o Crítico */
   ratioLabel: string;
   /** Etiqueta del pilar: Baja, Manejable, Moderada, Alta o Crítica */
@@ -64,13 +68,21 @@ export class TieredDebtBurdenStrategy implements DebtBurdenStrategy {
     const { low, manageable, moderate, high } = this.limits;
 
     if (ratio < low) {
-      return { ratio, score: 25, badge: 'success', ratioLabel: 'Excelente', pillarLabel: 'Baja' };
+      return {
+        ratio,
+        score: 25,
+        badge: 'success',
+        level: 'low',
+        ratioLabel: 'Excelente',
+        pillarLabel: 'Baja',
+      };
     }
     if (ratio < manageable) {
       return {
         ratio,
         score: 20,
         badge: 'primary',
+        level: 'manageable',
         ratioLabel: 'Saludable',
         pillarLabel: 'Manejable',
       };
@@ -80,6 +92,7 @@ export class TieredDebtBurdenStrategy implements DebtBurdenStrategy {
         ratio,
         score: 12,
         badge: 'warning',
+        level: 'moderate',
         ratioLabel: 'Atención',
         pillarLabel: 'Moderada',
       };
@@ -89,11 +102,19 @@ export class TieredDebtBurdenStrategy implements DebtBurdenStrategy {
         ratio,
         score: 5,
         badge: 'danger',
+        level: 'high',
         ratioLabel: 'Alto riesgo',
         pillarLabel: 'Alta',
       };
     }
-    return { ratio, score: 0, badge: 'danger', ratioLabel: 'Crítico', pillarLabel: 'Crítica' };
+    return {
+      ratio,
+      score: 0,
+      badge: 'danger',
+      level: 'critical',
+      ratioLabel: 'Crítico',
+      pillarLabel: 'Crítica',
+    };
   }
 }
 

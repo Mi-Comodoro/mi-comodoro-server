@@ -33,6 +33,14 @@ describe('getDebtBurdenStrategy', () => {
       expect(result.pillarLabel).toBe(pillarLabel);
     });
 
+    it('exposes the level that activates the recovery plan', () => {
+      expect(strategy.assess(450_000, income).level).toBe('low');
+      expect(strategy.assess(600_000, income).level).toBe('manageable');
+      expect(strategy.assess(900_000, income).level).toBe('moderate');
+      expect(strategy.assess(1_200_000, income).level).toBe('high');
+      expect(strategy.assess(1_530_000, income).level).toBe('critical');
+    });
+
     it('returns the ratio as a percentage with 2 decimals', () => {
       expect(strategy.assess(1_000_000, 3_000_000).ratio).toBe(33.33);
     });

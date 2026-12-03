@@ -1,7 +1,10 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import { type DebtBurdenStrategy } from '@/common/debt-burden/debt-burden.strategy';
+import {
+  type DebtBurdenLevel,
+  type DebtBurdenStrategy,
+} from '@/common/debt-burden/debt-burden.strategy';
 import { findUserDebtBurdenStrategy } from '@/common/debt-burden/user-debt-burden.strategy';
 import { roundMoney } from '@/common/helpers/money.helpers';
 import { getMoneyStrategy, type MoneyStrategy } from '@/common/money/money.strategy';
@@ -39,6 +42,8 @@ export interface HealthScoreFullResponse {
     ratio: number;
     label: string;
     badge: string;
+    /** Nivel de la carga; «none» sin deudas y «unknown» si faltan las cuotas */
+    level: DebtBurdenLevel | 'none' | 'unknown';
     totalDebt: number;
     annualIncomeEstimate: number;
     /** Cuotas mensuales de las deudas registradas */
@@ -591,6 +596,7 @@ export class FinancialHealthService {
           ratio: 0,
           label: 'Sin deudas',
           badge: 'success',
+          level: 'none',
           paymentsRegistered: true,
           ...base,
         },
@@ -606,6 +612,7 @@ export class FinancialHealthService {
           ratio: 0,
           label: 'Faltan las cuotas',
           badge: 'warning',
+          level: 'unknown',
           paymentsRegistered: false,
           ...base,
         },
@@ -620,6 +627,7 @@ export class FinancialHealthService {
         ratio: result.ratio,
         label: result.ratioLabel,
         badge: result.badge,
+        level: result.level,
         paymentsRegistered: true,
         ...base,
       },
