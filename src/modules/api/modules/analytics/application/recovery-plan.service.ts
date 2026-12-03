@@ -1,15 +1,26 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
 
 import { roundMoney } from '@/common/helpers/money.helpers';
 import { LoggerProviderService } from '@/core/providers';
 
 import { Budget } from '../../budgets/domain/budget';
 import { BudgetRepository } from '../../budgets/domain/repositories/budget.repository';
+import { BudgetEntity } from '../../budgets/infrastructure/database/entities/budget.entity';
 import { PlannedExpenseStatus } from '../../expenses/domain/expenses';
 import { PlannedExpenseRepository } from '../../expenses/domain/repositories/expense-planned.repository';
 import { FinancesRepository } from '../../finances/domain/repositories/finances.repository';
 import { GoalsRepository } from '../../savings/domain/repositories/goals.repository';
+import { PlannedSavingStatus } from '../../savings/domain/savings-planned';
+import { PlannedSavingEntity } from '../../savings/infrastructure/database/entities/saving-planned.entity';
 import { TransactionRepository } from '../../transactions/domain/repositories/transaction.repository';
+import { lockBudgetRow } from '../../transactions/infrastructure/budget-lock';
 import { FinancialHealthService, type HealthScoreFullResponse } from './financial-health.service';
 
 /** Cuántos gastos recortables se listan: los de mayor monto */
@@ -21,9 +32,12 @@ export interface RecoveryPlanResponse {
   level: RecoveryPlanLevel;
   /** Alto riesgo o crítico: se muestra el plan */
   eligible: boolean;
-  /** Solo crítico: habilitará pausar el ahorro y usar el fondo de emergencia (fases siguientes) */
+  /** Solo crítico: permite pausar el ahorro (y, más adelante, usar el fondo de emergencia) */
   actionsEnabled: boolean;
   budgetId: string | null;
+  /** El ahorro del presupuesto está pausado; la tarjeta se muestra aunque la carga ya no sea alta */
+  savingsPaused: boolean;
+  savingsPausedAt: Date | null;
   /** Ingreso mensual promedio con el que se mide la carga */
   monthlyIncome: number;
   /** Cuotas mensuales de las deudas registradas */
@@ -49,6 +63,13 @@ export interface RecoveryPlanResponse {
 
 const EMPTY_FUND = { balance: 0, coverageMonths: null, shortfallMonths: null, goals: [] };
 
+export interface SavingsPauseResult {
+  savingsPaused: boolean;
+  savingsPausedAt: Date | null;
+  /** Ahorros pendientes que quedaron omitidos al pausar */
+  skippedSavings: number;
+}
+
 /**
  * Plan de recuperación (fase 1, solo lectura): cuando la carga de deuda es alta o crítica, reúne lo que
  * hace falta para decidir qué recortar. No mueve dinero ni cambia ningún dato.
@@ -60,6 +81,7 @@ export class RecoveryPlanService {
   constructor(
     private readonly logger: LoggerProviderService,
     private readonly financialHealthService: FinancialHealthService,
+    private readonly dataSource: DataSource,
     @Inject('FinancesRepository') private readonly financesRepository: FinancesRepository,
     @Inject('BudgetRepository') private readonly budgetRepository: BudgetRepository,
     @Inject('PlannedExpenseRepository')
@@ -72,12 +94,15 @@ export class RecoveryPlanService {
     const { debtRatio } = await this.financialHealthService.getOrCalculateScore(userId);
     const level = debtRatio.level;
     const eligible = level === 'high' || level === 'critical';
+    const budget = await this.findActiveBudget(userId);
 
     const base: RecoveryPlanResponse = {
       level,
       eligible,
       actionsEnabled: level === 'critical',
-      budgetId: null,
+      budgetId: budget?.id ?? null,
+      savingsPaused: Boolean(budget?.savingsPausedAt),
+      savingsPausedAt: budget?.savingsPausedAt ?? null,
       monthlyIncome: debtRatio.monthlyIncome,
       debtPayments: debtRatio.monthlyPayments,
       essentialExpenses: 0,
@@ -91,7 +116,6 @@ export class RecoveryPlanService {
 
     this.logger.info(this.context, `Calculando el plan de recuperación del usuario ${userId}`);
 
-    const budget = await this.findActiveBudget(userId);
     const expenses = budget?.id ? await this.plannedExpenseRepository.findByBudget(budget.id) : [];
 
     const essential = expenses.filter(
@@ -130,6 +154,70 @@ export class RecoveryPlanService {
         roundMoney(debtRatio.monthlyIncome - survivalMinimum),
       ),
     };
+  }
+
+  /**
+   * Pausa o reactiva el ahorro de un presupuesto. Pausar solo se permite con la carga de deuda crítica y
+   * deja omitidos los ahorros pendientes; mientras dure, los ingresos nuevos generan el ahorro como omitido.
+   * Reactivar es posible siempre y no restaura lo omitido. El porcentaje de ahorro del presupuesto no se toca.
+   */
+  async setSavingsPaused(
+    userId: string,
+    budgetId: string,
+    paused: boolean,
+  ): Promise<SavingsPauseResult> {
+    const budget = await this.budgetRepository.findById(budgetId);
+    // Lo ajeno responde igual que lo inexistente: no confirma que el identificador exista
+    if (!budget || budget.ownerId !== userId) {
+      throw new NotFoundException('Presupuesto no encontrado.');
+    }
+    if (budget.status !== 'ACTIVE') {
+      throw new BadRequestException('El presupuesto no está activo.');
+    }
+
+    const alreadyPaused = Boolean(budget.savingsPausedAt);
+    if (paused === alreadyPaused) {
+      return {
+        savingsPaused: paused,
+        savingsPausedAt: budget.savingsPausedAt ?? null,
+        skippedSavings: 0,
+      };
+    }
+
+    if (!paused) {
+      await this.dataSource.manager.update(
+        BudgetEntity,
+        { id: budgetId },
+        { savingsPausedAt: null },
+      );
+      this.logger.info(this.context, `Ahorro reactivado en el presupuesto ${budgetId}`);
+      return { savingsPaused: false, savingsPausedAt: null, skippedSavings: 0 };
+    }
+
+    const { debtRatio } = await this.financialHealthService.getOrCalculateScore(userId);
+    if (debtRatio.level !== 'critical') {
+      throw new ForbiddenException(
+        'Pausar el ahorro solo está disponible cuando la carga de deuda es crítica.',
+      );
+    }
+
+    const pausedAt = new Date();
+    const skippedSavings = await this.dataSource.transaction(async (manager) => {
+      await lockBudgetRow(manager, budgetId);
+      await manager.update(BudgetEntity, { id: budgetId }, { savingsPausedAt: pausedAt });
+      const result = await manager.update(
+        PlannedSavingEntity,
+        { budgetId, status: PlannedSavingStatus.PENDING },
+        { status: PlannedSavingStatus.SKIPPED },
+      );
+      return result.affected ?? 0;
+    });
+
+    this.logger.info(
+      this.context,
+      `Ahorro pausado en el presupuesto ${budgetId}: ${skippedSavings} ahorros pendientes omitidos`,
+    );
+    return { savingsPaused: true, savingsPausedAt: pausedAt, skippedSavings };
   }
 
   /** El presupuesto predeterminado si está activo; si no, el activo más reciente */

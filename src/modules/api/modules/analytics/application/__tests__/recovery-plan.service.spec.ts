@@ -1,4 +1,6 @@
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -9,9 +11,21 @@ import { RecoveryPlanService } from '../recovery-plan.service';
 const mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 const mockHealth = { getOrCalculateScore: jest.fn() };
 const mockFinancesRepo = { findByUserId: jest.fn() };
-const mockBudgetRepo = { findDefaultActiveByOwnerId: jest.fn(), findAllByFinancesId: jest.fn() };
+const mockBudgetRepo = {
+  findDefaultActiveByOwnerId: jest.fn(),
+  findAllByFinancesId: jest.fn(),
+  findById: jest.fn(),
+};
 const mockExpenseRepo = { findByBudget: jest.fn() };
 const mockGoalsRepo = { find: jest.fn() };
+const mockManager = {
+  query: jest.fn(),
+  update: jest.fn(),
+};
+const mockDataSource = {
+  manager: mockManager,
+  transaction: jest.fn((fn: (manager: typeof mockManager) => unknown) => fn(mockManager)),
+};
 const mockTransactionRepo = { getGoalSummary: jest.fn() };
 
 const debtRatio = (overrides: object = {}) => ({
@@ -50,6 +64,7 @@ describe('RecoveryPlanService', () => {
         RecoveryPlanService,
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: FinancialHealthService, useValue: mockHealth },
+        { provide: DataSource, useValue: mockDataSource },
         { provide: 'FinancesRepository', useValue: mockFinancesRepo },
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'PlannedExpenseRepository', useValue: mockExpenseRepo },
@@ -60,7 +75,11 @@ describe('RecoveryPlanService', () => {
     service = module.get(RecoveryPlanService);
 
     mockHealth.getOrCalculateScore.mockResolvedValue({ debtRatio: debtRatio() });
-    mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue({ id: 'b1' });
+    mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue({
+      id: 'b1',
+      savingsPausedAt: null,
+    });
+    mockManager.update.mockResolvedValue({ affected: 0 });
     mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'f1' });
     mockBudgetRepo.findAllByFinancesId.mockResolvedValue([]);
     mockExpenseRepo.findByBudget.mockResolvedValue([]);
@@ -68,7 +87,7 @@ describe('RecoveryPlanService', () => {
   });
 
   it.each(['none', 'unknown', 'low', 'manageable', 'moderate'])(
-    'does not open the plan at level %s and does not read anything else',
+    'does not open the plan at level %s and reads no expenses or goals',
     async (level) => {
       mockHealth.getOrCalculateScore.mockResolvedValue({ debtRatio: debtRatio({ level }) });
 
@@ -76,8 +95,8 @@ describe('RecoveryPlanService', () => {
 
       expect(plan.eligible).toBe(false);
       expect(plan.actionsEnabled).toBe(false);
-      expect(mockBudgetRepo.findDefaultActiveByOwnerId).not.toHaveBeenCalled();
       expect(mockExpenseRepo.findByBudget).not.toHaveBeenCalled();
+      expect(mockGoalsRepo.find).not.toHaveBeenCalled();
     },
   );
 
@@ -246,5 +265,124 @@ describe('RecoveryPlanService', () => {
     expect(plan.essentialExpenses).toBe(0);
     expect(plan.survivalMinimum).toBe(1_500_000);
     expect(mockExpenseRepo.findByBudget).not.toHaveBeenCalled();
+  });
+
+  describe('savings pause state in the plan', () => {
+    it('reports the pause even when the debt load is no longer high, so it can be reactivated', async () => {
+      const pausedAt = new Date('2026-12-02T10:00:00Z');
+      mockHealth.getOrCalculateScore.mockResolvedValue({
+        debtRatio: debtRatio({ level: 'moderate' }),
+      });
+      mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue({
+        id: 'b1',
+        savingsPausedAt: pausedAt,
+      });
+
+      const plan = await service.getPlan('u1');
+
+      expect(plan.eligible).toBe(false);
+      expect(plan.savingsPaused).toBe(true);
+      expect(plan.savingsPausedAt).toEqual(pausedAt);
+      expect(plan.budgetId).toBe('b1');
+    });
+
+    it('is not paused by default', async () => {
+      expect((await service.getPlan('u1')).savingsPaused).toBe(false);
+    });
+  });
+
+  describe('setSavingsPaused', () => {
+    const activeBudget = (overrides: object = {}) => ({
+      id: 'b1',
+      ownerId: 'u1',
+      status: 'ACTIVE',
+      savingsPausedAt: null,
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      mockBudgetRepo.findById.mockResolvedValue(activeBudget());
+    });
+
+    it.each([
+      ['does not exist', null],
+      ['belongs to someone else', activeBudget({ ownerId: 'other' })],
+    ])('answers not found when the budget %s', async (_label, budget) => {
+      mockBudgetRepo.findById.mockResolvedValue(budget);
+      await expect(service.setSavingsPaused('u1', 'b1', true)).rejects.toThrow(NotFoundException);
+      expect(mockManager.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects an inactive budget', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(activeBudget({ status: 'CLOSED' }));
+      await expect(service.setSavingsPaused('u1', 'b1', true)).rejects.toThrow(BadRequestException);
+    });
+
+    it.each(['none', 'unknown', 'low', 'manageable', 'moderate', 'high'])(
+      'refuses to pause at level %s: only critical allows it',
+      async (level) => {
+        mockHealth.getOrCalculateScore.mockResolvedValue({ debtRatio: debtRatio({ level }) });
+
+        await expect(service.setSavingsPaused('u1', 'b1', true)).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(mockManager.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('pauses at critical: marks the budget, locks it and skips the pending savings', async () => {
+      mockManager.update.mockImplementation((entity: { name: string }) =>
+        Promise.resolve({ affected: entity.name === 'PlannedSavingEntity' ? 3 : 1 }),
+      );
+
+      const result = await service.setSavingsPaused('u1', 'b1', true);
+
+      expect(mockManager.query).toHaveBeenCalledWith(expect.stringContaining('FOR NO KEY UPDATE'), [
+        'b1',
+      ]);
+      expect(mockManager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { id: 'b1' },
+        { savingsPausedAt: expect.any(Date) },
+      );
+      expect(mockManager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { budgetId: 'b1', status: 'pending' },
+        { status: 'skipped' },
+      );
+      expect(result).toMatchObject({ savingsPaused: true, skippedSavings: 3 });
+      expect(result.savingsPausedAt).toBeInstanceOf(Date);
+    });
+
+    it('does nothing when it is already paused', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(activeBudget({ savingsPausedAt: new Date() }));
+
+      const result = await service.setSavingsPaused('u1', 'b1', true);
+
+      expect(result).toMatchObject({ savingsPaused: true, skippedSavings: 0 });
+      expect(mockManager.update).not.toHaveBeenCalled();
+      expect(mockHealth.getOrCalculateScore).not.toHaveBeenCalled();
+    });
+
+    it('reactivates at any level without restoring what was skipped', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(activeBudget({ savingsPausedAt: new Date() }));
+      mockHealth.getOrCalculateScore.mockResolvedValue({ debtRatio: debtRatio({ level: 'low' }) });
+
+      const result = await service.setSavingsPaused('u1', 'b1', false);
+
+      expect(result).toEqual({ savingsPaused: false, savingsPausedAt: null, skippedSavings: 0 });
+      expect(mockManager.update).toHaveBeenCalledTimes(1);
+      expect(mockManager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { id: 'b1' },
+        { savingsPausedAt: null },
+      );
+    });
+
+    it('does not fail when asked to reactivate what is not paused', async () => {
+      const result = await service.setSavingsPaused('u1', 'b1', false);
+      expect(result).toMatchObject({ savingsPaused: false, skippedSavings: 0 });
+      expect(mockManager.update).not.toHaveBeenCalled();
+    });
   });
 });

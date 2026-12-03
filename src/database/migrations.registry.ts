@@ -10,6 +10,7 @@ import { AddBetaAccessRequests20260610000008 } from './migrations/20260610000008
 import { SeedBetaAccessConfig20260610000009 } from './migrations/20260610000009-SeedBetaAccessConfig';
 import { HealthScoreMoneyColumns20260610000010 } from './migrations/20260610000010-HealthScoreMoneyColumns';
 import { HealthScoreDebtInputs20260610000011 } from './migrations/20260610000011-HealthScoreDebtInputs';
+import { BudgetSavingsPause20260610000012 } from './migrations/20260610000012-BudgetSavingsPause';
 
 /**
  * Migraciones que la aplicación aplica al arrancar (cuando migrationsRun está activo).
@@ -29,4 +30,5 @@ export const MIGRATIONS = [
   SeedBetaAccessConfig20260610000009,
   HealthScoreMoneyColumns20260610000010,
   HealthScoreDebtInputs20260610000011,
+  BudgetSavingsPause20260610000012,
 ];
