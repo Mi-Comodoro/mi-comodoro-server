@@ -666,8 +666,12 @@ describe('FinancialHealthService — cache del puntaje', () => {
     service = module.get(FinancialHealthService);
   });
 
-  it('reuses a recent score that already stores the debt inputs', async () => {
+  it('reuses a recent score whose debt matches the current one', async () => {
     mockScoreRepo.findRecentByUserId.mockResolvedValue(cachedRow());
+    mockApService.getSummary.mockResolvedValue({
+      totalDebt: 20_000_000,
+      monthlyCommitments: 930_000,
+    });
 
     const result = await service.getOrCalculateScore('u1');
 
@@ -676,6 +680,39 @@ describe('FinancialHealthService — cache del puntaje', () => {
     expect(result.debtRatio.totalDebt).toBe(20_000_000);
     expect(result.debtRatio.ratio).toBe(31);
     expect(result.score.pillars.debt.score).toBe(5);
+  });
+
+  it.each([
+    ['a debt was added', { totalDebt: 50_000_000, monthlyCommitments: 930_000 }],
+    ['the monthly payments changed', { totalDebt: 20_000_000, monthlyCommitments: 1_500_000 }],
+    ['the debt was paid off', { totalDebt: 0, monthlyCommitments: 0 }],
+  ])('does not reuse a saved score when %s within the hour', async (_label, summary) => {
+    mockScoreRepo.findRecentByUserId.mockResolvedValue(cachedRow());
+    mockApService.getSummary.mockResolvedValue(summary);
+    mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'f1', currency: 'COP' });
+    mockBudgetRepo.findAllByFinancesId.mockResolvedValue([]);
+
+    const result = await service.getOrCalculateScore('u1');
+
+    expect(mockFinancesRepo.findByUserId).toHaveBeenCalledWith('u1');
+    expect(result.debtRatio.totalDebt).toBe(summary.totalDebt);
+    expect(mockScoreRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        totalDebt: summary.totalDebt,
+        monthlyDebtPayments: summary.monthlyCommitments,
+      }),
+    );
+  });
+
+  it('reads the debt once when it has to recalculate', async () => {
+    mockScoreRepo.findRecentByUserId.mockResolvedValue(cachedRow());
+    mockApService.getSummary.mockResolvedValue({ totalDebt: 1, monthlyCommitments: 1 });
+    mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'f1', currency: 'COP' });
+    mockBudgetRepo.findAllByFinancesId.mockResolvedValue([]);
+
+    await service.getOrCalculateScore('u1');
+
+    expect(mockApService.getSummary).toHaveBeenCalledTimes(1);
   });
 
   it('recalculates a score saved before payments were measured', async () => {
