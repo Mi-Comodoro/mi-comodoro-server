@@ -100,6 +100,13 @@ class DebtRatioDto {
   @ApiProperty({ example: 'primary' })
   badge: string;
 
+  @ApiProperty({
+    example: 'manageable',
+    enum: ['none', 'unknown', 'low', 'manageable', 'moderate', 'high', 'critical'],
+    description: 'Nivel de la carga; none sin deudas, unknown si faltan las cuotas',
+  })
+  level: string;
+
   @ApiProperty({ example: 28000000 })
   totalDebt: number;
 

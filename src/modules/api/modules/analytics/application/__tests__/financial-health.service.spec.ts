@@ -248,6 +248,7 @@ describe('FinancialHealthService — pure calculation methods', () => {
           ratio: 1,
           score: 7,
           badge: 'warning',
+          level: 'moderate',
           ratioLabel: 'Propio',
           pillarLabel: 'Propia',
         }),
