@@ -10,7 +10,7 @@ import { FinancialHealthService } from '../financial-health.service';
 import { RecoveryPlanService } from '../recovery-plan.service';
 
 const mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
-const mockHealth = { getOrCalculateScore: jest.fn() };
+const mockHealth = { getOrCalculateScore: jest.fn(), invalidateCache: jest.fn() };
 const mockFinancesRepo = { findByUserId: jest.fn() };
 const mockBudgetRepo = {
   findDefaultActiveByOwnerId: jest.fn(),
@@ -358,6 +358,7 @@ describe('RecoveryPlanService', () => {
         { budgetId: 'b1', status: 'pending' },
         { status: 'skipped' },
       );
+      expect(mockHealth.invalidateCache).toHaveBeenCalledWith('u1');
       expect(result).toMatchObject({ savingsPaused: true, skippedSavings: 3 });
       expect(result.savingsPausedAt).toBeInstanceOf(Date);
     });
@@ -370,6 +371,7 @@ describe('RecoveryPlanService', () => {
       expect(result).toMatchObject({ savingsPaused: true, skippedSavings: 0 });
       expect(mockManager.update).not.toHaveBeenCalled();
       expect(mockHealth.getOrCalculateScore).not.toHaveBeenCalled();
+      expect(mockHealth.invalidateCache).not.toHaveBeenCalled();
     });
 
     it('reactivates at any level without restoring what was skipped', async () => {
@@ -378,6 +380,7 @@ describe('RecoveryPlanService', () => {
 
       const result = await service.setSavingsPaused('u1', 'b1', false);
 
+      expect(mockHealth.invalidateCache).toHaveBeenCalledWith('u1');
       expect(result).toEqual({ savingsPaused: false, savingsPausedAt: null, skippedSavings: 0 });
       expect(mockManager.update).toHaveBeenCalledTimes(1);
       expect(mockManager.update).toHaveBeenCalledWith(
@@ -513,6 +516,7 @@ describe('RecoveryPlanService', () => {
         monthlyCap: 500_000,
       });
       expect(result.withdrawn).toBe(300_000);
+      expect(mockHealth.invalidateCache).toHaveBeenCalledWith('u1');
     });
   });
 });

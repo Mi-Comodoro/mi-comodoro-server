@@ -65,7 +65,11 @@ const mockLogger = {
   error: jest.fn(),
   debug: jest.fn(),
 };
-const mockScoreRepo = { findRecentByUserId: jest.fn(), insert: jest.fn() };
+const mockScoreRepo = {
+  findRecentByUserId: jest.fn(),
+  insert: jest.fn(),
+  expireRecentByUserId: jest.fn(),
+};
 const mockFinancesRepo = { findByUserId: jest.fn() };
 const mockBudgetRepo = { findAllByFinancesId: jest.fn() };
 const mockPlannedExpenseRepo = { findByBudget: jest.fn() };

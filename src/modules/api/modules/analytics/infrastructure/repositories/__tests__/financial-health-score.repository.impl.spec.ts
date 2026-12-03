@@ -80,4 +80,23 @@ describe('FinancialHealthScoreRepositoryImpl', () => {
       expect(result).toBeNull();
     });
   });
+
+  describe('expireRecentByUserId', () => {
+    it('moves back the date of the recent rows without deleting them', async () => {
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await repository.expireRecentByUserId('user-1');
+
+      expect(qb.update).toHaveBeenCalled();
+      expect(qb.where).toHaveBeenCalledWith('user_id = :userId', { userId: 'user-1' });
+      expect(qb.execute).toHaveBeenCalled();
+    });
+  });
 });
