@@ -13,6 +13,7 @@ import { TransactionRepository } from '@/modules/api/modules/transactions/domain
 import { lockBudgetRow } from '@/modules/api/modules/transactions/infrastructure/budget-lock';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 
+import { EMERGENCY_GOAL_REASON } from '../../domain/goal-reasons';
 import { GoalsRepository } from '../../domain/repositories/goals.repository';
 import { PlannedSavingStatus } from '../../domain/savings-planned';
 import { GoalHistoryEntity } from '../../infrastructure/database/entities/goal-history.entity';
@@ -70,7 +71,7 @@ export class GoalWithdrawalService {
     // Lo ajeno responde igual que lo inexistente: no confirma que el identificador exista
     const goal = await this.goalsRepository.findByIdAndUser(goalId, userId);
     if (!goal) throw new NotFoundException('Meta no encontrada.');
-    if (goal.reason !== 'emergency') {
+    if (goal.reason !== EMERGENCY_GOAL_REASON) {
       throw new BadRequestException('Solo se puede retirar de una meta de fondo de emergencia.');
     }
     if (!goal.isActive) {

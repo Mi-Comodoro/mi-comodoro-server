@@ -20,6 +20,7 @@ import {
   type EmergencyWithdrawalResult,
   GoalWithdrawalService,
 } from '../../savings/application/services/goal-withdrawal.service';
+import { EMERGENCY_GOAL_REASON } from '../../savings/domain/goal-reasons';
 import { GoalsRepository } from '../../savings/domain/repositories/goals.repository';
 import { PlannedSavingStatus } from '../../savings/domain/savings-planned';
 import { PlannedSavingEntity } from '../../savings/infrastructure/database/entities/saving-planned.entity';
@@ -295,7 +296,7 @@ export class RecoveryPlanService {
     actionsEnabled: boolean,
   ): Promise<RecoveryPlanResponse['emergencyFund']> {
     const goals = (await this.goalsRepository.find(userId)).filter(
-      (goal) => goal.reason === 'emergency' && goal.isActive && goal.id,
+      (goal) => goal.reason === EMERGENCY_GOAL_REASON && goal.isActive && goal.id,
     );
     if (goals.length === 0) return EMPTY_FUND;
 

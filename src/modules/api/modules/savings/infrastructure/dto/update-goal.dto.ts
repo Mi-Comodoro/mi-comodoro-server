@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDate,
   IsEnum,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -13,6 +14,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+import { GOAL_REASONS } from '../../domain/goal-reasons';
 import { GoalStatus } from '../../domain/savings-goals';
 
 export class UpdateGoalDto {
@@ -23,9 +25,10 @@ export class UpdateGoalDto {
   @MaxLength(100)
   name?: string;
 
-  @ApiProperty({ required: false, example: 'emergency' })
+  @ApiProperty({ required: false, example: 'emergency', enum: GOAL_REASONS })
   @IsOptional()
   @IsString()
+  @IsIn(GOAL_REASONS, { message: `reason must be one of: ${GOAL_REASONS.join(', ')}` })
   reason?: string;
 
   @ApiProperty({ required: false, example: 5000 })

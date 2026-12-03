@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDate,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -13,6 +14,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+import { GOAL_REASONS } from '../../domain/goal-reasons';
 import { GoalStatus, SavingGoal } from '../../domain/savings-goals';
 
 export class SavingsGoalsCreateDto implements SavingGoal {
@@ -22,11 +24,13 @@ export class SavingsGoalsCreateDto implements SavingGoal {
   name: string;
 
   @ApiProperty({
-    example: 'Vivienda (Compra/Reforma)',
-    description: 'Motivo del ahorro (basado en la lista predefinida)',
+    example: 'home',
+    enum: GOAL_REASONS,
+    description: 'Motivo del ahorro: una de las claves de la lista predefinida',
   })
   @IsString()
   @IsNotEmpty()
+  @IsIn(GOAL_REASONS, { message: `reason must be one of: ${GOAL_REASONS.join(', ')}` })
   reason: string;
 
   @ApiProperty({ example: 5000, description: 'Monto total (opcional)', required: false })
