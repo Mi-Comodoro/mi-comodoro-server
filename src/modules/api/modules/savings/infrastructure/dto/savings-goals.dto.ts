@@ -45,7 +45,8 @@ export class SavingsGoalsCreateDto implements SavingGoal {
   @ValidateIf((o) => o.targetDate !== undefined && o.targetDate !== null)
   @Transform(transformDateOnly)
   @IsDate()
-  @MinDate(new Date())
+  // Función: el límite se calcula en cada validación, no una sola vez al cargar el módulo
+  @MinDate(() => new Date())
   targetDate?: Date;
 
   @ApiProperty({ example: true, default: true })
