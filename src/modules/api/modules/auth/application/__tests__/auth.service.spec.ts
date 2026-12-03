@@ -117,6 +117,41 @@ describe('AuthService', () => {
     mockSystemConfig.getNumber.mockResolvedValue(14);
   });
 
+  // ─── loginWithGoogle ───────────────────────────────────────────────────────
+  describe('loginWithGoogle', () => {
+    it('responde 401 y no busca al usuario cuando el token de Google es inválido o venció', async () => {
+      const { getAuth } = await import('firebase-admin/auth');
+      const verifyIdToken = getAuth().verifyIdToken as jest.Mock;
+      verifyIdToken.mockRejectedValueOnce(
+        Object.assign(new Error('Firebase ID token has expired'), {
+          code: 'auth/id-token-expired',
+        }),
+      );
+
+      await expect(service.loginWithGoogle({ idToken: 'caducado', name: 'Ana' })).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(mockUserRepo.findByEmail).not.toHaveBeenCalled();
+    });
+
+    it('registra solo el código del error, nunca el token ni el mensaje de Firebase', async () => {
+      const { getAuth } = await import('firebase-admin/auth');
+      (getAuth().verifyIdToken as jest.Mock).mockRejectedValueOnce(
+        Object.assign(new Error('Decoding Firebase ID token failed: eyJhbGciOi'), {
+          code: 'auth/argument-error',
+        }),
+      );
+
+      await expect(service.loginWithGoogle({ idToken: 'eyJhbGciOi', name: 'Ana' })).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      const logged = mockLogger.warn.mock.calls.map((call) => call.join(' ')).join(' ');
+      expect(logged).toContain('auth/argument-error');
+      expect(logged).not.toContain('eyJhbGciOi');
+    });
+  });
+
   // ─── signup ────────────────────────────────────────────────────────────────
   describe('signup', () => {
     const signupData = {
