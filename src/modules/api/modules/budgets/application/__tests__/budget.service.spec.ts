@@ -518,4 +518,101 @@ describe('BudgetService', () => {
       expect(mockBudgetRepo.close).toHaveBeenCalledTimes(2);
     });
   });
+
+  describe('autoClose: presupuesto del mes en curso', () => {
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(new Date('2027-01-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset().mockResolvedValue(undefined);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('crea el del mes en curso clonando el cerrado, sin activarlo', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      const create = jest
+        .spyOn(service, 'createMonthlyBudget')
+        .mockResolvedValue(makeBudget({ id: 'ene' }));
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith({
+        userId: 'u1',
+        month: 1,
+        year: 2027,
+        mode: 'clone',
+        sourceBudgetId: 'dic',
+      });
+      expect(mockBudgetRepo.active).not.toHaveBeenCalled();
+    });
+
+    it('es idempotente: si ya existe el del mes no falla y lo registra como info', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      jest.spyOn(service, 'createMonthlyBudget').mockRejectedValue(new ConflictException('dup'));
+
+      await expect(service.autoClose('u1', 'America/Bogota')).resolves.toBeUndefined();
+
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringContaining('Ya existe presupuesto'),
+      );
+    });
+
+    it('si la creación falla el cierre queda hecho y solo se registra el error', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      jest.spyOn(service, 'createMonthlyBudget').mockRejectedValue(new Error('boom'));
+
+      await expect(service.autoClose('u1', 'America/Bogota')).resolves.toBeUndefined();
+
+      expect(mockBudgetRepo.close).toHaveBeenCalledWith('dic');
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringContaining('Error creando el presupuesto'),
+      );
+    });
+
+    it('con varios vencidos crea uno solo, clonando el más reciente', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'oct', month: 'Octubre', year: 2026, ownerId: 'u1' }),
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+        makeBudget({ id: 'nov', month: 'Noviembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      const create = jest
+        .spyOn(service, 'createMonthlyBudget')
+        .mockResolvedValue(makeBudget({ id: 'ene' }));
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ sourceBudgetId: 'dic' }));
+    });
+
+    it('no clona si el cierre falló', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026 }),
+      ]);
+      mockBudgetRepo.close.mockRejectedValueOnce(new Error('falla'));
+      const create = jest.spyOn(service, 'createMonthlyBudget');
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('sin vencidos no crea nada', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([]);
+      const create = jest.spyOn(service, 'createMonthlyBudget');
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).not.toHaveBeenCalled();
+    });
+  });
 });
