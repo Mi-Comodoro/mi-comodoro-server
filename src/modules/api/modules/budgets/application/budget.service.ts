@@ -352,8 +352,11 @@ export class BudgetService {
       `Ejecutando cierre automático de presupuestos para usuario ${userId}: ${currentYear}-${currentMonth}`,
     );
 
-    const expired = await this.budgetRepository.findActiveExpired(currentYear, currentMonth);
-    const userExpired = expired.filter((b) => b.ownerId === userId);
+    const userExpired = await this.budgetRepository.findActiveExpired(
+      currentYear,
+      currentMonth,
+      userId,
+    );
 
     this.logger.info(
       this.context,
