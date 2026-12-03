@@ -1,6 +1,7 @@
 import { forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { roundMoney } from '@/common/helpers/money.helpers';
 import { LoggerProviderService } from '@/core/providers';
 import { NotificationsService } from '@/modules/api/modules/notifications/application/services/notifications.service';
@@ -61,8 +62,8 @@ export class AccountsPayableService {
       currentBalance: dto.originalAmount,
       minimumPayment: dto.minimumPayment,
       interestRate: dto.interestRate,
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-      nextPaymentDate: dto.nextPaymentDate ? new Date(dto.nextPaymentDate) : undefined,
+      dueDate: dto.dueDate ? parseDateOnly(dto.dueDate) : undefined,
+      nextPaymentDate: dto.nextPaymentDate ? parseDateOnly(dto.nextPaymentDate) : undefined,
       status: 'active',
       nulledAt: null,
     });
@@ -81,8 +82,8 @@ export class AccountsPayableService {
       type: dto.type as AccountPayable['type'],
       minimumPayment: dto.minimumPayment,
       interestRate: dto.interestRate,
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-      nextPaymentDate: dto.nextPaymentDate ? new Date(dto.nextPaymentDate) : undefined,
+      dueDate: dto.dueDate ? parseDateOnly(dto.dueDate) : undefined,
+      nextPaymentDate: dto.nextPaymentDate ? parseDateOnly(dto.nextPaymentDate) : undefined,
     });
 
     if (!updated) {
