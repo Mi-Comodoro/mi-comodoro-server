@@ -363,9 +363,11 @@ export class BudgetService {
       `Presupuestos expirados encontrados para usuario ${userId}: ${userExpired.length}`,
     );
 
+    const closedBudgets: Budget[] = [];
     for (const budget of userExpired) {
       try {
         await this.budgetRepository.close(budget.id as string);
+        closedBudgets.push(budget);
         this.logger.info(
           this.context,
           `Presupuesto ${budget.id} cerrado automáticamente para usuario ${userId}`,
@@ -376,6 +378,55 @@ export class BudgetService {
           `Error cerrando presupuesto ${budget.id}: ${(err as Error).message}`,
         );
       }
+    }
+
+    await this.createNextBudgetAfterClose(userId, closedBudgets, currentMonth, currentYear);
+  }
+
+  /**
+   * Tras el cierre automático deja listo el presupuesto del mes en curso: PLANNED y clonado del
+   * más reciente de los cerrados. Nunca lo activa y nunca propaga errores al cierre.
+   */
+  private async createNextBudgetAfterClose(
+    userId: string,
+    closedBudgets: Budget[],
+    currentMonth: number,
+    currentYear: number,
+  ): Promise<void> {
+    // findActiveExpired ya filtra por dueño (y devuelve filas crudas en snake_case: no hay ownerId)
+    // y aquí solo llegan los que de verdad se cerraron en esta ejecución
+    if (!closedBudgets.length) return;
+
+    const monthIndex = (budget: Budget) =>
+      this.monthNames.findIndex((name) => name.toLowerCase() === budget.month.toLowerCase());
+    const latest = [...closedBudgets].sort(
+      (left, right) => right.year - left.year || monthIndex(right) - monthIndex(left),
+    )[0];
+
+    try {
+      const created = await this.createMonthlyBudget({
+        userId,
+        month: currentMonth,
+        year: currentYear,
+        mode: 'clone',
+        sourceBudgetId: latest.id,
+      });
+      this.logger.info(
+        this.context,
+        `Presupuesto ${created.id} (${currentYear}-${currentMonth}) creado como PLANNED a partir del ${latest.id} para usuario ${userId}`,
+      );
+    } catch (err) {
+      if (err instanceof ConflictException) {
+        this.logger.info(
+          this.context,
+          `Ya existe presupuesto de ${currentYear}-${currentMonth} para usuario ${userId}; no se crea otro`,
+        );
+        return;
+      }
+      this.logger.error(
+        this.context,
+        `Error creando el presupuesto de ${currentYear}-${currentMonth} para usuario ${userId} tras el cierre de ${latest.id}: ${(err as Error).message}`,
+      );
     }
   }
 
