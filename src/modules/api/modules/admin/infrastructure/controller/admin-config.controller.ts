@@ -16,6 +16,7 @@ import { SystemConfigService } from '@/core/modules/system-config/system-config.
 import { LoggerProviderService } from '@/core/providers';
 
 import { AuditLogService } from '../../application/audit-log.service';
+import { AuditedByService } from '../decorators/audit.decorator';
 import { SystemConfigItemDto, UpdateSystemConfigDto } from '../dto/system-config.dto';
 
 @ApiTags('admin')
@@ -41,6 +42,7 @@ export class AdminConfigController {
   }
 
   @Patch(':key')
+  @AuditedByService()
   @ApiOperation({ summary: 'Actualizar el valor de una variable de configuración' })
   @ApiParam({ name: 'key', type: String, description: 'Clave de la variable' })
   @ApiOkResponse({ description: 'Variable actualizada' })

@@ -17,6 +17,7 @@ import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AdminUsersService } from '../../application/admin-users.service';
+import { AuditedByService, AuditRead } from '../decorators/audit.decorator';
 import { AdminStatsDto, PaginationDto, UpdateUserAdminDto } from '../dto/admin.dto';
 
 @ApiTags('admin')
@@ -52,6 +53,7 @@ export class AdminUsersController {
   }
 
   @Get(':id')
+  @AuditRead()
   @ApiOperation({ summary: 'Obtener detalle de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
   @ApiOkResponse({ description: 'Detalle del usuario' })
@@ -63,6 +65,7 @@ export class AdminUsersController {
   }
 
   @Patch(':id')
+  @AuditedByService()
   @ApiOperation({ summary: 'Editar role o isActive de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
   @ApiOkResponse({ description: 'Usuario actualizado' })
@@ -79,6 +82,7 @@ export class AdminUsersController {
   }
 
   @Delete(':id')
+  @AuditedByService()
   @ApiOperation({ summary: 'Soft delete de un usuario (nulledAt)' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
   @ApiOkResponse({ description: 'Usuario eliminado (soft delete)' })
