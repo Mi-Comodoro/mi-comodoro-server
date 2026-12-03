@@ -19,6 +19,7 @@ const mockBudgetRepo = {
   update: jest.fn(),
   softDelete: jest.fn(),
   close: jest.fn(),
+  findActiveExpired: jest.fn(),
   active: jest.fn(),
 };
 const mockFinancesRepo = { findByUserId: jest.fn() };
@@ -479,6 +480,42 @@ describe('BudgetService', () => {
         .mockResolvedValue(undefined);
       await service.processMonthlyClosures();
       expect(autoClose).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('autoClose', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('consulta los vencidos solo del dueño y cierra exactamente esos', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset();
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'b-1', ownerId: 'u1' }),
+        makeBudget({ id: 'b-2', ownerId: 'u1' }),
+      ]);
+      mockBudgetRepo.close.mockResolvedValue(undefined);
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(mockBudgetRepo.findActiveExpired).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.findActiveExpired).toHaveBeenCalledWith(2026, 12, 'u1');
+      expect(mockBudgetRepo.close.mock.calls).toEqual([['b-1'], ['b-2']]);
+    });
+
+    it('si un cierre falla sigue con los demás', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset();
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'b-1' }),
+        makeBudget({ id: 'b-2' }),
+      ]);
+      mockBudgetRepo.close.mockRejectedValueOnce(new Error('falla')).mockResolvedValue(undefined);
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(mockBudgetRepo.close).toHaveBeenCalledTimes(2);
     });
   });
 });

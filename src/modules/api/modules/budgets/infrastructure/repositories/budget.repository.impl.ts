@@ -213,10 +213,14 @@ export class BudgetRepositoryImpl implements BudgetRepository {
     }
   }
 
-  async findActiveExpired(currentYear: number, currentMonth: number): Promise<Budget[]> {
+  async findActiveExpired(
+    currentYear: number,
+    currentMonth: number,
+    ownerId?: string,
+  ): Promise<Budget[]> {
     this.logger.info(
       this.context,
-      `Finding active expired budgets before ${currentYear}-${currentMonth}`,
+      `Finding active expired budgets before ${currentYear}-${currentMonth}${ownerId ? ` for owner ${ownerId}` : ''}`,
     );
 
     const rows = await this.budgetRepository.query(
@@ -244,8 +248,9 @@ export class BudgetRepositoryImpl implements BudgetRepository {
             END < $2
           )
         )
+        AND ($3::uuid IS NULL OR owner_id = $3::uuid)
       `,
-      [currentYear, currentMonth],
+      [currentYear, currentMonth, ownerId ?? null],
     );
 
     return rows as Budget[];

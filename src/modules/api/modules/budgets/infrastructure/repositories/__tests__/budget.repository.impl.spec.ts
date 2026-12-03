@@ -186,6 +186,15 @@ describe('BudgetRepositoryImpl', () => {
       ]);
       const result = await repository.findActiveExpired(2026, 1);
       expect(result).toHaveLength(1);
+      expect(mockRepo.query.mock.calls[0][1]).toEqual([2026, 1, null]);
+    });
+
+    it('filtra por dueño en SQL cuando se pasa ownerId', async () => {
+      mockRepo.query.mockResolvedValue([]);
+      await repository.findActiveExpired(2026, 1, 'user-1');
+      const [sql, params] = mockRepo.query.mock.calls[0];
+      expect(sql).toContain('owner_id = $3::uuid');
+      expect(params).toEqual([2026, 1, 'user-1']);
     });
   });
 
