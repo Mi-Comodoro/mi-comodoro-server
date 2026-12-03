@@ -55,6 +55,19 @@ export class FinancialHealthScoreEntity implements FinancialHealthScore {
   })
   avgMonthlyIncome: number;
 
+  @Column({ name: 'total_debt', type: 'decimal', precision: 14, scale: 2, nullable: true })
+  totalDebt: number;
+
+  /** Nulo en los puntajes anteriores a medir la carga por cuotas: se recalculan */
+  @Column({
+    name: 'monthly_debt_payments',
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+  })
+  monthlyDebtPayments: number | null;
+
   @Column({
     name: 'total_income',
     type: 'decimal',

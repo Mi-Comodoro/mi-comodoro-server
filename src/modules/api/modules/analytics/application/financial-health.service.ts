@@ -1,5 +1,8 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 
+import { type DebtBurdenStrategy } from '@/common/debt-burden/debt-burden.strategy';
+import { findUserDebtBurdenStrategy } from '@/common/debt-burden/user-debt-burden.strategy';
 import { roundMoney } from '@/common/helpers/money.helpers';
 import { getMoneyStrategy, type MoneyStrategy } from '@/common/money/money.strategy';
 import { LoggerProviderService } from '@/core/providers';
@@ -15,6 +18,9 @@ import { PlannedSavingStatus } from '../../savings/domain/savings-planned';
 import { TransactionRepository } from '../../transactions/domain/repositories/transaction.repository';
 import { HealthLevel } from '../domain/financial-health-score';
 import { FinancialHealthScoreRepository } from '../domain/repositories/financial-health-score.repository';
+
+/** Puntos del pilar de deuda cuando hay deuda pero ninguna cuota registrada: ni premia ni castiga */
+const DEBT_SCORE_WITHOUT_PAYMENTS = 12;
 
 export interface HealthScoreFullResponse {
   score: {
@@ -35,6 +41,14 @@ export interface HealthScoreFullResponse {
     badge: string;
     totalDebt: number;
     annualIncomeEstimate: number;
+    /** Cuotas mensuales de las deudas registradas */
+    monthlyPayments: number;
+    /** Ingreso mensual promedio con el que se mide la carga */
+    monthlyIncome: number;
+    /** Informativo: saldo total de deudas en % del ingreso anual. No puntúa */
+    debtToAnnualIncome: number;
+    /** Falso si hay deuda pero ninguna cuota registrada: la carga no se puede calcular */
+    paymentsRegistered: boolean;
   };
   totalTransactions: number;
   totals: {
@@ -92,6 +106,7 @@ export class FinancialHealthService {
     @Inject('TransactionRepository')
     private readonly transactionRepository: TransactionRepository,
     private readonly apService: AccountsPayableService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async getOrCalculateScore(userId: string): Promise<HealthScoreFullResponse> {
@@ -109,10 +124,14 @@ export class FinancialHealthService {
       cached.cashFlowRate !== undefined &&
       cached.cashFlowRate !== null &&
       cached.dti !== undefined &&
-      cached.dti !== null
+      cached.dti !== null &&
+      // Los puntajes guardados antes de medir la carga por cuotas no traen estos datos: se recalculan
+      cached.monthlyDebtPayments !== undefined &&
+      cached.monthlyDebtPayments !== null
     ) {
       this.logger.info(this.context, `Score reciente en cache para usuario ${userId}`);
-      return this.buildResponseFromCache(cached);
+      const strategy = await findUserDebtBurdenStrategy(this.dataSource, userId);
+      return this.buildResponseFromCache(cached, strategy);
     }
 
     return this.calculateScore(userId);
@@ -120,13 +139,18 @@ export class FinancialHealthService {
 
   private buildResponseFromCache(
     cached: Awaited<ReturnType<FinancialHealthScoreRepository['findRecentByUserId']>>,
+    strategy: DebtBurdenStrategy,
   ): HealthScoreFullResponse {
     const cashFlowRate = Number(cached!.cashFlowRate ?? 0);
     const savingsRate = Number(cached!.savingsRate ?? 0);
     const excessPct = Number(cached!.expensesExcessPct ?? 0);
-    const dti = Number(cached!.dti ?? 0);
     const avgMonthlyIncome = Number(cached!.avgMonthlyIncome ?? 0);
-    const totalDebt = avgMonthlyIncome > 0 ? roundMoney((dti / 100) * avgMonthlyIncome * 12) : 0;
+    const debt = this.assessDebt(
+      strategy,
+      roundMoney(Number(cached!.totalDebt ?? 0)),
+      roundMoney(Number(cached!.monthlyDebtPayments ?? 0)),
+      avgMonthlyIncome,
+    );
 
     return {
       score: {
@@ -154,8 +178,8 @@ export class FinancialHealthService {
           debt: {
             score: cached!.debtScore,
             max: 25,
-            dti,
-            label: this.debtLabel(cached!.debtScore),
+            dti: debt.ratio.ratio,
+            label: debt.pillarLabel,
           },
         },
         insight: this.buildInsight(
@@ -172,7 +196,7 @@ export class FinancialHealthService {
           cached!.debtScore,
         ),
       },
-      debtRatio: this.buildDebtRatio(dti, totalDebt, avgMonthlyIncome * 12),
+      debtRatio: debt.ratio,
       totalTransactions: cached!.totalTransactions ?? 0,
       totals: {
         income: roundMoney(Number(cached!.totalIncome ?? 0)),
@@ -203,6 +227,8 @@ export class FinancialHealthService {
 
       const budgets = this.selectLastThree(allBudgets);
       const totalDebt = roundMoney(apSummary.totalDebt ?? 0);
+      const monthlyPayments = roundMoney(apSummary.monthlyCommitments ?? 0);
+      const strategy = await findUserDebtBurdenStrategy(this.dataSource, userId);
 
       if (budgets.length === 0) {
         this.logger.warn(
@@ -211,8 +237,9 @@ export class FinancialHealthService {
         );
 
         const avgMonthlyIncome = 0;
-        const dti = totalDebt > 0 ? 200 : 0;
-        const debtScore = this.calcDebtScore(totalDebt, avgMonthlyIncome);
+        const debt = this.assessDebt(strategy, totalDebt, monthlyPayments, avgMonthlyIncome);
+        const dti = debt.ratio.ratio;
+        const debtScore = debt.score;
 
         await this.scoreRepository.insert({
           userId,
@@ -227,6 +254,8 @@ export class FinancialHealthService {
           expensesExcessPct: 0,
           dti,
           avgMonthlyIncome,
+          totalDebt,
+          monthlyDebtPayments: monthlyPayments,
           totalTransactions: 0,
         });
 
@@ -239,12 +268,12 @@ export class FinancialHealthService {
               cashFlow: { score: 0, max: 25, rate: 0, label: this.cashFlowLabel(0) },
               savings: { score: 0, max: 25, rate: 0, label: this.savingsLabel(0) },
               expenses: { score: 0, max: 25, excessPct: 0, label: this.expensesLabel(0) },
-              debt: { score: debtScore, max: 25, dti, label: this.debtLabel(debtScore) },
+              debt: { score: debtScore, max: 25, dti, label: debt.pillarLabel },
             },
             insight: '',
             weakestPillar: '',
           },
-          debtRatio: this.buildDebtRatio(dti, totalDebt, avgMonthlyIncome * 12),
+          debtRatio: debt.ratio,
           totalTransactions: 0,
           totals: { income: 0, expenses: 0, savings: 0 },
         };
@@ -257,8 +286,9 @@ export class FinancialHealthService {
       const money = getMoneyStrategy(finances.currency);
       const averaged = this.averagePillars(pillarsByBudget, money);
       const avgMonthlyIncome = averaged.avgMonthlyIncome;
-      const dti = this.calcDti(totalDebt, avgMonthlyIncome);
-      const debtScore = this.calcDebtScore(totalDebt, avgMonthlyIncome);
+      const debt = this.assessDebt(strategy, totalDebt, monthlyPayments, avgMonthlyIncome);
+      const dti = debt.ratio.ratio;
+      const debtScore = debt.score;
       const totalTransactions = pillarsByBudget.reduce((sum, p) => sum + p.totalTransactions, 0);
       const totalIncome = roundMoney(pillarsByBudget.reduce((sum, p) => sum + p.totalIncome, 0));
       const totalExpenses = roundMoney(
@@ -311,6 +341,8 @@ export class FinancialHealthService {
         expensesExcessPct: averaged.expensesExcessPct,
         dti,
         avgMonthlyIncome,
+        totalDebt,
+        monthlyDebtPayments: monthlyPayments,
         totalTransactions,
         totalIncome,
         totalExpenses,
@@ -358,13 +390,13 @@ export class FinancialHealthService {
               score: debtScore,
               max: 25,
               dti,
-              label: this.debtLabel(debtScore),
+              label: debt.pillarLabel,
             },
           },
           insight,
           weakestPillar,
         },
-        debtRatio: this.buildDebtRatio(dti, totalDebt, avgMonthlyIncome * 12),
+        debtRatio: debt.ratio,
         totalTransactions,
         totals: { income: totalIncome, expenses: totalExpenses, savings: totalSavings },
       };
@@ -531,24 +563,67 @@ export class FinancialHealthService {
     return { score, excessPct };
   }
 
-  private calcDti(totalDebt: number, avgMonthlyIncome: number): number {
-    if (totalDebt === 0) return 0;
-    if (avgMonthlyIncome === 0) return 200;
+  /**
+   * Pilar de deuda: qué parte del ingreso mensual se va en cuotas. La estrategia del país define los
+   * tramos. El saldo total sobre el ingreso anual solo se informa, no puntúa.
+   */
+  private assessDebt(
+    strategy: DebtBurdenStrategy,
+    totalDebt: number,
+    monthlyPayments: number,
+    monthlyIncome: number,
+  ): { score: number; pillarLabel: string; ratio: HealthScoreFullResponse['debtRatio'] } {
+    const annualIncome = monthlyIncome * 12;
+    const base = {
+      totalDebt,
+      annualIncomeEstimate: roundMoney(annualIncome),
+      monthlyPayments,
+      monthlyIncome: roundMoney(monthlyIncome),
+      debtToAnnualIncome:
+        annualIncome > 0 ? Math.round((totalDebt / annualIncome) * 10000) / 100 : 0,
+    };
 
-    const annualIncome = avgMonthlyIncome * 12;
-    return Math.round((totalDebt / annualIncome) * 10000) / 100;
-  }
+    if (totalDebt === 0) {
+      return {
+        score: 25,
+        pillarLabel: 'Sin deuda',
+        ratio: {
+          ratio: 0,
+          label: 'Sin deudas',
+          badge: 'success',
+          paymentsRegistered: true,
+          ...base,
+        },
+      };
+    }
 
-  private calcDebtScore(totalDebt: number, avgMonthlyIncome: number): number {
-    if (totalDebt === 0) return 25;
+    if (monthlyPayments <= 0) {
+      // Hay deuda pero ninguna cuota registrada: sin ese dato no se puede medir. Puntaje neutro, sin penalizar
+      return {
+        score: DEBT_SCORE_WITHOUT_PAYMENTS,
+        pillarLabel: 'Sin cuotas registradas',
+        ratio: {
+          ratio: 0,
+          label: 'Faltan las cuotas',
+          badge: 'warning',
+          paymentsRegistered: false,
+          ...base,
+        },
+      };
+    }
 
-    const dti = this.calcDti(totalDebt, avgMonthlyIncome);
-
-    if (dti < 20) return 25;
-    if (dti < 36) return 20;
-    if (dti < 50) return 12;
-    if (dti <= 75) return 5;
-    return 0;
+    const result = strategy.assess(monthlyPayments, monthlyIncome);
+    return {
+      score: result.score,
+      pillarLabel: result.pillarLabel,
+      ratio: {
+        ratio: result.ratio,
+        label: result.ratioLabel,
+        badge: result.badge,
+        paymentsRegistered: true,
+        ...base,
+      },
+    };
   }
 
   private averagePillars(
@@ -644,14 +719,6 @@ export class FinancialHealthService {
     return 'Sobre tu saldo';
   }
 
-  private debtLabel(score: number): string {
-    if (score >= 25) return 'Sin deuda';
-    if (score >= 20) return 'Manejable';
-    if (score >= 12) return 'Moderada';
-    if (score >= 5) return 'Alta';
-    return 'Crítica';
-  }
-
   private findWeakestPillarName(
     cashFlowScore: number,
     savingsScore: number,
@@ -687,50 +754,6 @@ export class FinancialHealthService {
     if (totalScore >= 75) return `${weakest} es tu mayor área de mejora.`;
     if (totalScore >= 40) return `Enfoca tu atención en ${weakest}.`;
     return `Tu situación requiere atención. Empieza por ${weakest}.`;
-  }
-
-  private buildDebtRatio(
-    dti: number,
-    totalDebt: number,
-    annualIncomeEstimate: number,
-  ): HealthScoreFullResponse['debtRatio'] {
-    if (totalDebt === 0) {
-      return {
-        ratio: 0,
-        label: 'Sin deudas',
-        badge: 'success',
-        totalDebt: 0,
-        annualIncomeEstimate: roundMoney(annualIncomeEstimate),
-      };
-    }
-
-    let label: string;
-    let badge: string;
-
-    if (dti < 20) {
-      label = 'Excelente';
-      badge = 'success';
-    } else if (dti < 36) {
-      label = 'Saludable';
-      badge = 'primary';
-    } else if (dti < 50) {
-      label = 'Atención';
-      badge = 'warning';
-    } else if (dti <= 75) {
-      label = 'Alto riesgo';
-      badge = 'danger';
-    } else {
-      label = 'Crítico';
-      badge = 'danger';
-    }
-
-    return {
-      ratio: Math.round(dti * 100) / 100,
-      label,
-      badge,
-      totalDebt,
-      annualIncomeEstimate,
-    };
   }
 
   private selectLastThree(budgets: Budget[]): Budget[] {

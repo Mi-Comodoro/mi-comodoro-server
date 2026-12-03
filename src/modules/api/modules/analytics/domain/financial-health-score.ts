@@ -14,6 +14,8 @@ export interface FinancialHealthScore {
   expensesExcessPct?: number;
   dti?: number;
   avgMonthlyIncome?: number;
+  totalDebt?: number;
+  monthlyDebtPayments?: number | null;
   calculatedAt?: Date;
   totalTransactions?: number;
   totalIncome?: number;

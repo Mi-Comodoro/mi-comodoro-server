@@ -1,5 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
 
+import {
+  type DebtBurdenStrategy,
+  getDebtBurdenStrategy,
+} from '@/common/debt-burden/debt-burden.strategy';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AccountsPayableService } from '../../../accounts-payable/application/accounts-payable.service';
@@ -16,18 +21,34 @@ interface FinancialHealthCalculations {
     income: number,
     savings: number,
   ): { score: number; excessPct: number };
-  calcDti(debt: number, income: number): number;
-  calcDebtScore(debt: number, income: number): number;
+  assessDebt(
+    strategy: DebtBurdenStrategy,
+    totalDebt: number,
+    monthlyPayments: number,
+    monthlyIncome: number,
+  ): {
+    score: number;
+    pillarLabel: string;
+    ratio: {
+      ratio: number;
+      label: string;
+      badge: string;
+      totalDebt: number;
+      annualIncomeEstimate: number;
+      monthlyPayments: number;
+      monthlyIncome: number;
+      debtToAnnualIncome: number;
+      paymentsRegistered: boolean;
+    };
+  };
   averagePillars(pillars: object[]): object;
   resolveLevel(score: number): HealthLevel;
   resolveLevelLabel(level: HealthLevel): string;
   cashFlowLabel(score: number): string;
   savingsLabel(score: number): string;
   expensesLabel(score: number): string;
-  debtLabel(score: number): string;
   findWeakestPillarName(cf: number, sv: number, ex: number, dt: number): string;
   buildInsight(total: number, cf: number, sv: number, ex: number, dt: number): string;
-  buildDebtRatio(dti: number, debt: number, annualIncome: number): object;
   selectLastThree(budgets: Budget[]): Budget[];
 }
 
@@ -46,6 +67,7 @@ const mockPlannedExpenseRepo = { findByBudget: jest.fn() };
 const mockPlannedSavingRepo = { findByBudget: jest.fn() };
 const mockTransactionRepo = { findByBudget: jest.fn(), getBudgetTotals: jest.fn() };
 const mockApService = { getSummary: jest.fn() };
+const mockDataSource = { query: jest.fn() };
 
 describe('FinancialHealthService — pure calculation methods', () => {
   let svc: FinancialHealthCalculations;
@@ -62,6 +84,7 @@ describe('FinancialHealthService — pure calculation methods', () => {
         { provide: 'PlannedSavingRepository', useValue: mockPlannedSavingRepo },
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: AccountsPayableService, useValue: mockApService },
+        { provide: DataSource, useValue: mockDataSource },
       ],
     }).compile();
 
@@ -177,56 +200,62 @@ describe('FinancialHealthService — pure calculation methods', () => {
     });
   });
 
-  // ─── calcDti ───────────────────────────────────────────────────────────────
-  describe('calcDti', () => {
-    it('returns 0 when debt is 0', () => {
-      expect(svc.calcDti(0, 5000)).toBe(0);
+  // ─── assessDebt ────────────────────────────────────────────────────────────
+  describe('assessDebt', () => {
+    const co = getDebtBurdenStrategy('CO');
+
+    it('returns 25 and no debt when there is nothing owed', () => {
+      const result = svc.assessDebt(co, 0, 0, 5000);
+      expect(result.score).toBe(25);
+      expect(result.pillarLabel).toBe('Sin deuda');
+      expect(result.ratio.label).toBe('Sin deudas');
+      expect(result.ratio.paymentsRegistered).toBe(true);
     });
 
-    it('returns 200 when debt > 0 and income is 0', () => {
-      expect(svc.calcDti(10000, 0)).toBe(200);
+    it('measures payments over monthly income, not the balance', () => {
+      // Hipoteca: saldo 200 M, cuota 1,2 M, ingreso 5 M al mes → 24 % de cuotas, no 333 % de saldo
+      const result = svc.assessDebt(co, 200_000_000, 1_200_000, 5_000_000);
+      expect(result.ratio.ratio).toBe(24);
+      expect(result.score).toBe(20);
+      expect(result.ratio.debtToAnnualIncome).toBe(333.33);
     });
 
-    it('calculates DTI correctly', () => {
-      // debt = 12000, annual income = 2000 * 12 = 24000 → DTI = 50%
-      expect(svc.calcDti(12000, 2000)).toBe(50);
+    it('reports the balance over annual income only as information', () => {
+      const result = svc.assessDebt(co, 28_000_000, 900_000, 10_000_000);
+      expect(result.ratio.debtToAnnualIncome).toBe(23.33);
+      expect(result.ratio.ratio).toBe(9);
+      expect(result.score).toBe(25);
     });
 
-    it('rounds DTI to 2 decimal places', () => {
-      // debt = 1000, annual income = 1000 * 12 = 12000 → 1000/12000 = 8.333...%
-      expect(svc.calcDti(1000, 1000)).toBe(8.33);
-    });
-  });
-
-  // ─── calcDebtScore ─────────────────────────────────────────────────────────
-  describe('calcDebtScore', () => {
-    it('returns 25 when there is no debt', () => {
-      expect(svc.calcDebtScore(0, 5000)).toBe(25);
+    it('is neutral, not punishing, when there is debt but no registered payment', () => {
+      const result = svc.assessDebt(co, 5_000_000, 0, 3_000_000);
+      expect(result.score).toBe(12);
+      expect(result.ratio.paymentsRegistered).toBe(false);
+      expect(result.ratio.label).toBe('Faltan las cuotas');
     });
 
-    it('returns 25 when DTI is below 20%', () => {
-      // DTI = 1000 / (1000*12) = 8.33% < 20
-      expect(svc.calcDebtScore(1000, 1000)).toBe(25);
+    it('treats payments with no income as critical', () => {
+      const result = svc.assessDebt(co, 5_000_000, 400_000, 0);
+      expect(result.score).toBe(0);
+      expect(result.ratio.ratio).toBe(200);
+      expect(result.ratio.debtToAnnualIncome).toBe(0);
     });
 
-    it('returns 20 when DTI is between 20% and 36%', () => {
-      // DTI = 6000 / (2000*12) = 25%
-      expect(svc.calcDebtScore(6000, 2000)).toBe(20);
-    });
-
-    it('returns 12 when DTI is between 36% and 50%', () => {
-      // DTI = 9000 / (2000*12) = 37.5%
-      expect(svc.calcDebtScore(9000, 2000)).toBe(12);
-    });
-
-    it('returns 5 when DTI is between 50% and 75%', () => {
-      // DTI = 15000 / (2000*12) = 62.5%
-      expect(svc.calcDebtScore(15000, 2000)).toBe(5);
-    });
-
-    it('returns 0 when DTI exceeds 75%', () => {
-      // DTI = 30000 / (2000*12) = 125%
-      expect(svc.calcDebtScore(30000, 2000)).toBe(0);
+    it('uses the strategy it is given', () => {
+      const custom: DebtBurdenStrategy = {
+        country: 'XX',
+        assess: () => ({
+          ratio: 1,
+          score: 7,
+          badge: 'warning',
+          ratioLabel: 'Propio',
+          pillarLabel: 'Propia',
+        }),
+      };
+      const result = svc.assessDebt(custom, 100, 10, 1000);
+      expect(result.score).toBe(7);
+      expect(result.pillarLabel).toBe('Propia');
+      expect(result.ratio.label).toBe('Propio');
     });
   });
 
@@ -300,18 +329,6 @@ describe('FinancialHealthService — pure calculation methods', () => {
     });
   });
 
-  describe('debtLabel', () => {
-    it.each([
-      [25, 'Sin deuda'],
-      [20, 'Manejable'],
-      [12, 'Moderada'],
-      [5, 'Alta'],
-      [0, 'Crítica'],
-    ])('score %i → "%s"', (score, expected) => {
-      expect(svc.debtLabel(score)).toBe(expected);
-    });
-  });
-
   // ─── findWeakestPillarName ─────────────────────────────────────────────────
   describe('findWeakestPillarName', () => {
     it('identifies cash flow as the weakest pillar', () => {
@@ -358,53 +375,6 @@ describe('FinancialHealthService — pure calculation methods', () => {
     it('returns "requiere atención" message when score is below 40', () => {
       const result = svc.buildInsight(20, 0, 20, 0, 0);
       expect(result).toContain('requiere atención');
-    });
-  });
-
-  // ─── buildDebtRatio ────────────────────────────────────────────────────────
-  describe('buildDebtRatio', () => {
-    it('returns zero-debt response when totalDebt is 0', () => {
-      const result = svc.buildDebtRatio(0, 0, 60000) as Record<string, unknown>;
-      expect(result.ratio).toBe(0);
-      expect(result.label).toBe('Sin deudas');
-      expect(result.badge).toBe('success');
-      expect(result.totalDebt).toBe(0);
-    });
-
-    it('returns "Excelente" label when DTI < 20', () => {
-      const result = svc.buildDebtRatio(10, 5000, 60000) as Record<string, unknown>;
-      expect(result.label).toBe('Excelente');
-      expect(result.badge).toBe('success');
-    });
-
-    it('returns "Saludable" label when DTI is between 20 and 36', () => {
-      const result = svc.buildDebtRatio(25, 10000, 60000) as Record<string, unknown>;
-      expect(result.label).toBe('Saludable');
-      expect(result.badge).toBe('primary');
-    });
-
-    it('returns "Atención" label when DTI is between 36 and 50', () => {
-      const result = svc.buildDebtRatio(40, 20000, 60000) as Record<string, unknown>;
-      expect(result.label).toBe('Atención');
-      expect(result.badge).toBe('warning');
-    });
-
-    it('returns "Alto riesgo" label when DTI is between 50 and 75', () => {
-      const result = svc.buildDebtRatio(60, 30000, 60000) as Record<string, unknown>;
-      expect(result.label).toBe('Alto riesgo');
-      expect(result.badge).toBe('danger');
-    });
-
-    it('returns "Crítico" label when DTI exceeds 75', () => {
-      const result = svc.buildDebtRatio(80, 50000, 60000) as Record<string, unknown>;
-      expect(result.label).toBe('Crítico');
-      expect(result.badge).toBe('danger');
-    });
-
-    it('includes totalDebt and annualIncomeEstimate in the response', () => {
-      const result = svc.buildDebtRatio(10, 5000, 60000) as Record<string, unknown>;
-      expect(result.totalDebt).toBe(5000);
-      expect(result.annualIncomeEstimate).toBe(60000);
     });
   });
 
@@ -572,5 +542,80 @@ describe('FinancialHealthService — pure calculation methods', () => {
         totalTransactions: 4500,
       });
     });
+  });
+});
+
+describe('FinancialHealthService — cache del puntaje', () => {
+  let service: FinancialHealthService;
+
+  const cachedRow = (overrides: object = {}) => ({
+    userId: 'u1',
+    totalScore: 80,
+    cashFlowScore: 25,
+    savingsScore: 25,
+    expenseScore: 25,
+    debtScore: 5,
+    level: 'healthy',
+    cashFlowRate: 40,
+    savingsRate: 100,
+    expensesExcessPct: 0,
+    dti: 31,
+    avgMonthlyIncome: 3_000_000,
+    totalDebt: 20_000_000,
+    monthlyDebtPayments: 930_000,
+    totalIncome: 3_000_000,
+    totalExpenses: 1_000_000,
+    totalSavings: 500_000,
+    totalTransactions: 3,
+    ...overrides,
+  });
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockDataSource.query.mockResolvedValue([{ country: 'CO' }]);
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        FinancialHealthService,
+        { provide: LoggerProviderService, useValue: mockLogger },
+        { provide: 'FinancialHealthScoreRepository', useValue: mockScoreRepo },
+        { provide: 'FinancesRepository', useValue: mockFinancesRepo },
+        { provide: 'BudgetRepository', useValue: mockBudgetRepo },
+        { provide: 'PlannedExpenseRepository', useValue: mockPlannedExpenseRepo },
+        { provide: 'PlannedSavingRepository', useValue: mockPlannedSavingRepo },
+        { provide: 'TransactionRepository', useValue: mockTransactionRepo },
+        { provide: AccountsPayableService, useValue: mockApService },
+        { provide: DataSource, useValue: mockDataSource },
+      ],
+    }).compile();
+    service = module.get(FinancialHealthService);
+  });
+
+  it('reuses a recent score that already stores the debt inputs', async () => {
+    mockScoreRepo.findRecentByUserId.mockResolvedValue(cachedRow());
+
+    const result = await service.getOrCalculateScore('u1');
+
+    expect(mockFinancesRepo.findByUserId).not.toHaveBeenCalled();
+    expect(result.debtRatio.monthlyPayments).toBe(930_000);
+    expect(result.debtRatio.totalDebt).toBe(20_000_000);
+    expect(result.debtRatio.ratio).toBe(31);
+    expect(result.score.pillars.debt.score).toBe(5);
+  });
+
+  it('recalculates a score saved before payments were measured', async () => {
+    mockScoreRepo.findRecentByUserId.mockResolvedValue(cachedRow({ monthlyDebtPayments: null }));
+    mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'f1', currency: 'COP' });
+    mockBudgetRepo.findAllByFinancesId.mockResolvedValue([]);
+    mockApService.getSummary.mockResolvedValue({
+      totalDebt: 5_000_000,
+      monthlyCommitments: 250_000,
+    });
+
+    await service.getOrCalculateScore('u1');
+
+    expect(mockFinancesRepo.findByUserId).toHaveBeenCalledWith('u1');
+    expect(mockScoreRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ totalDebt: 5_000_000, monthlyDebtPayments: 250_000 }),
+    );
   });
 });
