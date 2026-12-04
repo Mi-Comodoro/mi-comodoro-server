@@ -2,7 +2,11 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 
 import { LoggerProviderService } from '@/core/providers';
 
-import { ADULT_AND_TERMS_VERSION, DATA_PROCESSING_VERSION } from '../../consents.constants';
+import {
+  CONSENT_TYPE_ADULT_AND_TERMS,
+  CONSENT_TYPE_DATA_PROCESSING,
+  getCurrentConsentVersions,
+} from '../../consents.constants';
 import { ConsentRequiredException } from '../../domain/consent-required.exception';
 import type { UserConsentRepository } from '../../domain/repositories/user-consent.repository';
 import { ConsentContext, ConsentStatus } from '../../domain/user-consent';
@@ -23,10 +27,11 @@ export class ConsentService {
 
   getVersions() {
     // dataProcessingVersion y adultAndTermsVersion: las que se exigen al crear la cuenta (tabla consents)
+    const versions = getCurrentConsentVersions();
     return {
       ...getLegalConfig(),
-      dataProcessingVersion: DATA_PROCESSING_VERSION,
-      adultAndTermsVersion: ADULT_AND_TERMS_VERSION,
+      dataProcessingVersion: versions[CONSENT_TYPE_DATA_PROCESSING],
+      adultAndTermsVersion: versions[CONSENT_TYPE_ADULT_AND_TERMS],
     };
   }
 

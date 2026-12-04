@@ -1,9 +1,10 @@
 import { LoggerProviderService } from '@/core/providers';
 
 import {
-  ADULT_AND_TERMS_VERSION,
   CONSENT_MESSAGES,
-  DATA_PROCESSING_VERSION,
+  DEFAULT_ADULT_AND_TERMS_VERSION,
+  DEFAULT_DATA_PROCESSING_VERSION,
+  getAppEnvironment,
   isConsentsRequired,
 } from '../../../consents.constants';
 import {
@@ -14,9 +15,9 @@ import { SignupConsentsService } from '../signup-consents.service';
 
 const valid = {
   acceptedDataProcessing: true,
-  dataProcessingVersion: DATA_PROCESSING_VERSION,
+  dataProcessingVersion: DEFAULT_DATA_PROCESSING_VERSION,
   acceptedAdultAndTerms: true,
-  adultAndTermsVersion: ADULT_AND_TERMS_VERSION,
+  adultAndTermsVersion: DEFAULT_ADULT_AND_TERMS_VERSION,
 };
 
 describe('SignupConsentsService', () => {
@@ -98,16 +99,18 @@ describe('SignupConsentsService', () => {
         {
           userId: 'u-1',
           consentType: 'data_processing',
-          version: DATA_PROCESSING_VERSION,
+          version: DEFAULT_DATA_PROCESSING_VERSION,
           moment: 'signup_email',
+          environment: getAppEnvironment(),
           ip: '203.0.113.9',
           userAgent: 'Mozilla/5.0',
         },
         {
           userId: 'u-1',
           consentType: 'adult_and_terms',
-          version: ADULT_AND_TERMS_VERSION,
+          version: DEFAULT_ADULT_AND_TERMS_VERSION,
           moment: 'signup_email',
+          environment: getAppEnvironment(),
           ip: '203.0.113.9',
           userAgent: 'Mozilla/5.0',
         },
