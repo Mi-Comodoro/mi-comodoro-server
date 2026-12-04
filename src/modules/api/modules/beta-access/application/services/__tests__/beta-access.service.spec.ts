@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { SystemConfigService } from '@/core/modules/system-config/system-config.service';
 import { LoggerProviderService } from '@/core/providers';
 
+import { MAIL_SENDER } from '../../../../mail/domain/mail-sender.port';
 import type { BetaAccessRequest } from '../../../domain/beta-access-request';
 import { BetaInviteRequiredException } from '../../../domain/beta-invite-required.exception';
 import { BetaAccessService, hashInviteToken } from '../beta-access.service';
@@ -20,6 +21,8 @@ const makeRequest = (overrides: Partial<BetaAccessRequest> = {}): BetaAccessRequ
   decidedAt: null,
   inviteTokenHash: null,
   inviteExpiresAt: null,
+  inviteEmailStatus: null,
+  inviteEmailSentAt: null,
   registeredUserId: null,
   registeredAt: null,
   createdAt: new Date(),
@@ -40,6 +43,7 @@ const repo = {
 };
 const systemConfig = { getNumber: jest.fn() };
 const logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
+const mailSender = { send: jest.fn() };
 
 describe('BetaAccessService', () => {
   let service: BetaAccessService;
@@ -47,6 +51,7 @@ describe('BetaAccessService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mailSender.send.mockResolvedValue('skipped');
     delete process.env.BETA_INVITE_REQUIRED;
     systemConfig.getNumber.mockImplementation((_key: string, fallback: number) =>
       Promise.resolve(fallback),
@@ -57,6 +62,7 @@ describe('BetaAccessService', () => {
         { provide: 'BetaAccessRepository', useValue: repo },
         { provide: SystemConfigService, useValue: systemConfig },
         { provide: LoggerProviderService, useValue: logger },
+        { provide: MAIL_SENDER, useValue: mailSender },
       ],
     }).compile();
     service = module.get(BetaAccessService);
@@ -151,6 +157,85 @@ describe('BetaAccessService', () => {
     it('responde 404 si la solicitud no existe', async () => {
       repo.findById.mockResolvedValue(null);
       await expect(service.approve('nope', 'admin-1')).rejects.toThrow(NotFoundException);
+    });
+
+    describe('correo de invitación', () => {
+      const mailEnv = process.env.MAIL_LINK_BASE_URL;
+      beforeEach(() => {
+        process.env.MAIL_LINK_BASE_URL = 'https://app.ejemplo.com/';
+        repo.findById.mockResolvedValue(makeRequest());
+        repo.countByStatus.mockResolvedValue(0);
+      });
+      afterAll(() => {
+        if (mailEnv === undefined) delete process.env.MAIL_LINK_BASE_URL;
+        else process.env.MAIL_LINK_BASE_URL = mailEnv;
+      });
+
+      it('envía la invitación tras guardar la aprobación, con el enlace del dashboard', async () => {
+        mailSender.send.mockResolvedValue('sent');
+
+        const result = await service.approve('req-1', 'admin-1');
+
+        expect(mailSender.send).toHaveBeenCalledTimes(1);
+        const message = mailSender.send.mock.calls[0][0];
+        expect(message.to).toBe('persona@ejemplo.com');
+        expect(message.subject).toBe('Tu invitación a Mi Comodoro');
+        expect(message.text).toContain(
+          `https://app.ejemplo.com/?invite=${encodeURIComponent(result.inviteToken)}`,
+        );
+        expect(message.text).toContain('vence en 14 días');
+        expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
+          mailSender.send.mock.invocationCallOrder[0],
+        );
+        expect(repo.update.mock.calls[1][1].inviteEmailStatus).toBe('sent');
+        expect(result.inviteEmailStatus).toBe('sent');
+        expect(JSON.stringify(repo.update.mock.calls)).not.toContain(result.inviteToken);
+      });
+
+      it('al reaprobar vuelve a enviar, una vez por aprobación', async () => {
+        repo.findById.mockResolvedValue(makeRequest({ status: 'approved' }));
+        mailSender.send.mockResolvedValue('sent');
+
+        await service.approve('req-1', 'admin-1');
+        await service.approve('req-1', 'admin-1');
+
+        expect(mailSender.send).toHaveBeenCalledTimes(2);
+      });
+
+      it('un fallo de envío no rompe la aprobación y deja failed', async () => {
+        mailSender.send.mockResolvedValue('failed');
+
+        const result = await service.approve('req-1', 'admin-1');
+
+        expect(result.inviteToken).toBeDefined();
+        expect(result.inviteEmailStatus).toBe('failed');
+        expect(repo.update.mock.calls[1][1].inviteEmailStatus).toBe('failed');
+      });
+
+      it('si el adaptador lanza, la aprobación igual responde y queda failed', async () => {
+        mailSender.send.mockRejectedValue(new Error('boom'));
+
+        const result = await service.approve('req-1', 'admin-1');
+
+        expect(result.inviteToken).toBeDefined();
+        expect(result.inviteEmailStatus).toBe('failed');
+      });
+
+      it('con el envío apagado (adaptador que solo registra) deja skipped', async () => {
+        mailSender.send.mockResolvedValue('skipped');
+
+        const result = await service.approve('req-1', 'admin-1');
+
+        expect(result.inviteEmailStatus).toBe('skipped');
+        expect(repo.update.mock.calls[1][1].inviteEmailStatus).toBe('skipped');
+      });
+
+      it('no escribe el token ni el correo en los logs', async () => {
+        const result = await service.approve('req-1', 'admin-1');
+        const logged = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
+        expect(logged).not.toContain(result.inviteToken);
+        expect(logged).not.toContain('persona@ejemplo.com');
+      });
     });
   });
 
