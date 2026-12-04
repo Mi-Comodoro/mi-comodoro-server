@@ -5,6 +5,13 @@ import { ConflictException, Inject, Injectable, NotFoundException } from '@nestj
 import { SystemConfigService } from '@/core/modules/system-config/system-config.service';
 import { LoggerProviderService } from '@/core/providers';
 
+import { renderBetaInvitation } from '../../../mail/application/templates/beta-invitation.template';
+import {
+  MAIL_SENDER,
+  type MailResult,
+  type MailSender,
+} from '../../../mail/domain/mail-sender.port';
+import { buildInviteLink, getMailConfig } from '../../../mail/mail.config';
 import {
   CONFIG_INVITE_DAYS,
   CONFIG_MAX_USERS,
@@ -43,6 +50,7 @@ export class BetaAccessService {
     private readonly repository: BetaAccessRepository,
     private readonly systemConfig: SystemConfigService,
     private readonly logger: LoggerProviderService,
+    @Inject(MAIL_SENDER) private readonly mailSender: MailSender,
   ) {}
 
   // ── Solicitud pública ────────────────────────────────────────────────────
@@ -110,7 +118,62 @@ export class BetaAccessService {
       inviteExpiresAt,
     });
     this.logger.info(this.context, `Solicitud ${id} aprobada por ${adminId}`);
-    return { id, email: request.email, inviteToken, inviteExpiresAt };
+    // Ya con la aprobación guardada: un fallo de envío nunca la deshace (el admin aún recibe el token)
+    const { status: inviteEmailStatus, at: inviteEmailSentAt } = await this.sendInvitation(
+      id,
+      request.email,
+      inviteToken,
+      days,
+    );
+    return {
+      id,
+      email: request.email,
+      inviteToken,
+      inviteExpiresAt,
+      inviteEmailStatus,
+      inviteEmailSentAt,
+    };
+  }
+
+  /** Envía la invitación y guarda el resultado. No lanza nunca. */
+  private async sendInvitation(
+    id: string,
+    email: string | null,
+    token: string,
+    days: number,
+  ): Promise<{ status: MailResult; at: Date }> {
+    let status: MailResult = 'failed';
+    try {
+      if (!email) {
+        status = 'skipped';
+      } else {
+        const config = getMailConfig();
+        const { subject, html, text } = renderBetaInvitation({
+          link: buildInviteLink(config.linkBaseUrl, token),
+          expiresInDays: days,
+          supportEmail: config.supportEmail,
+        });
+        status = await this.mailSender.send({
+          kind: 'beta_invitation',
+          to: email,
+          subject,
+          html,
+          text,
+        });
+      }
+    } catch {
+      this.logger.warn(this.context, `No se pudo enviar la invitación de la solicitud ${id}`);
+    }
+    const at = new Date();
+    try {
+      await this.repository.update(id, { inviteEmailStatus: status, inviteEmailSentAt: at });
+    } catch {
+      this.logger.warn(
+        this.context,
+        `No se pudo guardar el estado del correo de la solicitud ${id}`,
+      );
+    }
+    return { status, at };
   }
 
   async reject(id: string, adminId: string): Promise<void> {

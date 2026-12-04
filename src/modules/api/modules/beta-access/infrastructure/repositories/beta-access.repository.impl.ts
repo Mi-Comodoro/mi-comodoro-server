@@ -16,6 +16,8 @@ const toDomain = (e: BetaAccessRequestEntity): BetaAccessRequest => ({
   decidedAt: e.decidedAt,
   inviteTokenHash: e.inviteTokenHash,
   inviteExpiresAt: e.inviteExpiresAt,
+  inviteEmailStatus: e.inviteEmailStatus,
+  inviteEmailSentAt: e.inviteEmailSentAt,
   registeredUserId: e.registeredUserId,
   registeredAt: e.registeredAt,
   createdAt: e.createdAt,
