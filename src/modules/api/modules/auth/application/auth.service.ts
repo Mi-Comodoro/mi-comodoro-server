@@ -24,6 +24,8 @@ import { LoggerProviderService } from '@/core/providers';
 
 import { BetaAccessService } from '../../beta-access/application/services/beta-access.service';
 import { ConsentService } from '../../legal/application/services/consent.service';
+import { SignupConsentsService } from '../../legal/application/services/signup-consents.service';
+import type { SignupConsentInput } from '../../legal/domain/consent';
 import { UserProfile } from '../../user-profile/domain/user-profile.entity';
 import { UserProfileRepository } from '../../user-profile/domain/user-profile.repository';
 import { isAccountBlocked } from '../../users/domain/account-status';
@@ -50,6 +52,7 @@ export class AuthService {
     private readonly systemConfigService: SystemConfigService,
     private readonly eventEmitter: EventEmitter2,
     private readonly consentService: ConsentService,
+    private readonly signupConsents: SignupConsentsService,
     private readonly betaAccessService: BetaAccessService,
   ) {
     if (!getApps().length) {
@@ -75,6 +78,8 @@ export class AuthService {
     } else {
       // La autorización de tratamiento de datos es previa: sin ella no se crea la cuenta
       this.consentService.assertAcceptedForRegistration(data.acceptedPolicyVersion);
+      // Las dos aceptaciones del registro (datos y mayoría de edad con términos) son obligatorias siempre
+      this.signupConsents.assertAccepted(data);
       // Beta cerrada: sin invitación aprobada para este correo no se crea la cuenta
       await this.betaAccessService.assertCanRegister(data.email, data.inviteToken);
       const user: User = {
@@ -123,6 +128,10 @@ export class AuthService {
           userAgent,
         },
       );
+      await this.signupConsents.record(userCreated.id as string, 'signup_email', {
+        ip: context.ip,
+        userAgent,
+      });
       await this.betaAccessService.markRegistered(
         data.email,
         data.inviteToken,
@@ -203,7 +212,12 @@ export class AuthService {
   }
 
   async loginWithGoogle(
-    data: { idToken: string; name: string; acceptedPolicyVersion?: string; inviteToken?: string },
+    data: {
+      idToken: string;
+      name: string;
+      acceptedPolicyVersion?: string;
+      inviteToken?: string;
+    } & SignupConsentInput,
     userAgent?: string | null,
     context: { ip?: string | null } = {},
   ) {
@@ -239,6 +253,8 @@ export class AuthService {
     if (!user) {
       // Cuenta nueva con Google: también requiere la autorización previa
       this.consentService.assertAcceptedForRegistration(data.acceptedPolicyVersion);
+      // Solo al crear la cuenta: quien ya existe inicia sesión sin que se le exija nada
+      this.signupConsents.assertAccepted(data);
       await this.betaAccessService.assertCanRegister(decodedToken.email!, data.inviteToken);
       this.logger.info(this.context, 'No user found for email, creating new user-profile');
       const userCreated = await this.userRepository.save({
@@ -267,6 +283,10 @@ export class AuthService {
         data.acceptedPolicyVersion,
         { ip: context.ip, userAgent },
       );
+      await this.signupConsents.record(userCreated.id as string, 'signup_google', {
+        ip: context.ip,
+        userAgent,
+      });
       await this.betaAccessService.markRegistered(
         decodedToken.email!,
         data.inviteToken,

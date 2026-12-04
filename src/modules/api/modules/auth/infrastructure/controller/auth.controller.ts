@@ -44,7 +44,10 @@ export class AuthController {
   @Throttle({ short: { ttl: 60_000, limit: 20 } })
   @ApiOperation({ summary: 'Registrar un nuevo usuario local' })
   @ApiCreatedResponse({ type: SignUpResponseDto })
-  @ApiErrorResponse(400, 'Invalid request data')
+  @ApiErrorResponse(
+    400,
+    'Datos inválidos, falta alguna de las dos aceptaciones (error ConsentsRequired) o la versión que vio la persona ya no es la vigente (error ConsentVersionOutdated)',
+  )
   @ApiErrorResponse(409, 'User already exists')
   async signup(
     @Body() body: SignUpDto,
@@ -68,6 +71,10 @@ export class AuthController {
       handle: body.handle,
       passwordHash: hash,
       acceptedPolicyVersion: body.acceptedPolicyVersion,
+      acceptedDataProcessing: body.acceptedDataProcessing,
+      dataProcessingVersion: body.dataProcessingVersion,
+      acceptedAdultAndTerms: body.acceptedAdultAndTerms,
+      adultAndTermsVersion: body.adultAndTermsVersion,
       inviteToken: body.inviteToken,
     };
     return await this.authService.signup(data, userAgent, { ip: req.ip });
@@ -91,7 +98,10 @@ export class AuthController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Iniciar sesion con Google usando un Firebase ID token' })
   @ApiOkResponse({ type: GoogleSignInResponseDto })
-  @ApiErrorResponse(400, 'Invalid request data')
+  @ApiErrorResponse(
+    400,
+    'Datos inválidos o, SOLO al crear la cuenta, falta alguna de las dos aceptaciones (ConsentsRequired) o su versión no es la vigente (ConsentVersionOutdated)',
+  )
   async loginWithGoogle(
     @Body() body: GoogleSignInDto,
     @Req() req: Request,

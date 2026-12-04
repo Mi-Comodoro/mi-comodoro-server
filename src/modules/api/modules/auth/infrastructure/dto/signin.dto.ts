@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEmail,
   IsNotEmpty,
   IsNotEmptyObject,
@@ -54,6 +55,46 @@ export class GoogleSignInBodyDataDto {
   @IsString()
   @MaxLength(20)
   acceptedPolicyVersion?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Casilla 1: autoriza el tratamiento de sus datos personales. Obligatoria (true) SOLO si la cuenta se va a crear; un usuario de Google que ya existe no la envía.',
+  })
+  @IsOptional()
+  @Transform(({ obj }) => obj.acceptedDataProcessing)
+  @IsBoolean({ message: 'Debes indicar si autorizas el tratamiento de tus datos personales.' })
+  acceptedDataProcessing?: boolean;
+
+  @ApiPropertyOptional({
+    example: '2.0',
+    description:
+      'Versión de la política de privacidad que la persona vio. Obligatoria al crear la cuenta; debe ser la vigente.',
+  })
+  @IsOptional()
+  @IsString({ message: 'La versión de la política de privacidad debe ser un texto.' })
+  @MaxLength(20)
+  dataProcessingVersion?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Casilla 2: mayoría de edad y términos de la prueba cerrada. Obligatoria (true) SOLO si la cuenta se va a crear.',
+  })
+  @IsOptional()
+  @Transform(({ obj }) => obj.acceptedAdultAndTerms)
+  @IsBoolean({ message: 'Debes indicar si confirmas tu mayoría de edad y aceptas los términos.' })
+  acceptedAdultAndTerms?: boolean;
+
+  @ApiPropertyOptional({
+    example: '1.0',
+    description:
+      'Versión de los términos que la persona vio. Obligatoria al crear la cuenta; debe ser la vigente.',
+  })
+  @IsOptional()
+  @IsString({ message: 'La versión de los términos debe ser un texto.' })
+  @MaxLength(20)
+  adultAndTermsVersion?: string;
 
   @ApiPropertyOptional({
     description:

@@ -30,7 +30,10 @@ export class LegalController {
   @ApiOperation({
     summary: 'Versión vigente de la política de datos y si la aceptación es obligatoria (público)',
   })
-  @ApiOkResponse({ description: '{ policyVersion, consentRequired }' })
+  @ApiOkResponse({
+    description:
+      '{ policyVersion, consentRequired, dataProcessingVersion, adultAndTermsVersion }: las dos últimas son las versiones que se exigen al registrarse',
+  })
   getVersions() {
     return this.consentService.getVersions();
   }
