@@ -14,6 +14,7 @@ import { BudgetSavingsPause20260610000012 } from './migrations/20260610000012-Bu
 import { SystemConfigTypesAndHistory20260610000013 } from './migrations/20260610000013-SystemConfigTypesAndHistory';
 import { AddBetaInviteEmailStatus20260610000014 } from './migrations/20260610000014-AddBetaInviteEmailStatus';
 import { ShortenPendingAccountDeletions20260610000015 } from './migrations/20260610000015-ShortenPendingAccountDeletions';
+import { CreateConsents20260610000016 } from './migrations/20260610000016-CreateConsents';
 
 /**
  * Migraciones que la aplicación aplica al arrancar (cuando migrationsRun está activo).
@@ -37,4 +38,5 @@ export const MIGRATIONS = [
   SystemConfigTypesAndHistory20260610000013,
   AddBetaInviteEmailStatus20260610000014,
   ShortenPendingAccountDeletions20260610000015,
+  CreateConsents20260610000016,
 ];

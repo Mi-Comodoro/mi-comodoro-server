@@ -11,5 +11,9 @@ export interface CreateUserProfile {
   phone?: string;
   handle?: string;
   acceptedPolicyVersion?: string;
+  acceptedDataProcessing?: boolean;
+  dataProcessingVersion?: string;
+  acceptedAdultAndTerms?: boolean;
+  adultAndTermsVersion?: string;
   inviteToken?: string;
 }

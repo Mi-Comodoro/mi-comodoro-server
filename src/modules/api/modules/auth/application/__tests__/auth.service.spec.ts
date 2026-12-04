@@ -16,6 +16,7 @@ import { LoggerProviderService } from '@/core/providers';
 
 import { BetaAccessService } from '../../../beta-access/application/services/beta-access.service';
 import { ConsentService } from '../../../legal/application/services/consent.service';
+import { SignupConsentsService } from '../../../legal/application/services/signup-consents.service';
 import { UserRole } from '../../../users/domain/user-role.enum';
 import { AuthService } from '../auth.service';
 
@@ -72,6 +73,7 @@ const mockConsentService = {
   assertAcceptedForRegistration: jest.fn(),
   recordAcceptance: jest.fn(),
 };
+const mockSignupConsents = { assertAccepted: jest.fn(), record: jest.fn() };
 const mockBetaAccess = {
   assertCanRegister: jest.fn().mockResolvedValue(undefined),
   markRegistered: jest.fn().mockResolvedValue(undefined),
@@ -105,6 +107,7 @@ describe('AuthService', () => {
         { provide: SystemConfigService, useValue: mockSystemConfig },
         { provide: EventEmitter2, useValue: mockEventEmitter },
         { provide: ConsentService, useValue: mockConsentService },
+        { provide: SignupConsentsService, useValue: mockSignupConsents },
         { provide: BetaAccessService, useValue: mockBetaAccess },
       ],
     }).compile();
@@ -132,6 +135,65 @@ describe('AuthService', () => {
         UnauthorizedException,
       );
       expect(mockUserRepo.findByEmail).not.toHaveBeenCalled();
+    });
+
+    describe('aceptaciones del registro con Google', () => {
+      const googleUser = { email: 'g@test.com', picture: 'https://x/y.png?s=1' };
+      const verified = async () => {
+        const { getAuth } = await import('firebase-admin/auth');
+        (getAuth().verifyIdToken as jest.Mock).mockResolvedValueOnce(googleUser);
+      };
+
+      it('las exige y las guarda (signup_google) solo cuando CREA la cuenta', async () => {
+        await verified();
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockUserRepo.save.mockResolvedValue({
+          id: 'g-1',
+          email: 'g@test.com',
+          onboarding: 'PENDING',
+        });
+        mockProfileRepo.save.mockResolvedValue({ id: 'gp-1', accountType: AccountType.TRIAL });
+        const data = {
+          idToken: 't',
+          name: 'Ana',
+          acceptedDataProcessing: true,
+          dataProcessingVersion: '2.0',
+          acceptedAdultAndTerms: true,
+          adultAndTermsVersion: '1.0',
+        };
+
+        await service.loginWithGoogle(data, 'Mozilla/5.0', { ip: '203.0.113.9' });
+
+        expect(mockSignupConsents.assertAccepted).toHaveBeenCalledWith(data);
+        expect(mockSignupConsents.record).toHaveBeenCalledWith('g-1', 'signup_google', {
+          ip: '203.0.113.9',
+          userAgent: 'Mozilla/5.0',
+        });
+      });
+
+      it('no crea la cuenta si falta alguna aceptación', async () => {
+        await verified();
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockSignupConsents.assertAccepted.mockImplementationOnce(() => {
+          throw new BadRequestException('Debes autorizar');
+        });
+
+        await expect(service.loginWithGoogle({ idToken: 't', name: 'Ana' })).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(mockUserRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('a quien ya existe no le exige nada ni guarda nada', async () => {
+        await verified();
+        mockUserRepo.findByEmail.mockResolvedValue(makeUser({ provider: 'GOOGLE' }));
+
+        const result = await service.loginWithGoogle({ idToken: 't', name: 'Ana' });
+
+        expect(result.token).toBe('signed-jwt-token');
+        expect(mockSignupConsents.assertAccepted).not.toHaveBeenCalled();
+        expect(mockSignupConsents.record).not.toHaveBeenCalled();
+      });
     });
 
     it('registra solo el código del error, nunca el token ni el mensaje de Firebase', async () => {
@@ -216,6 +278,42 @@ describe('AuthService', () => {
 
         expect(mockConsentService.assertAcceptedForRegistration).toHaveBeenCalledWith('2.0');
         expect(mockConsentService.recordAcceptance).toHaveBeenCalledWith('new-user-id', '2.0', {
+          ip: '203.0.113.9',
+          userAgent: 'Mozilla/5.0',
+        });
+      });
+    });
+
+    describe('aceptaciones del registro (datos y mayoría de edad con términos)', () => {
+      const accepted = {
+        acceptedDataProcessing: true,
+        dataProcessingVersion: '2.0',
+        acceptedAdultAndTerms: true,
+        adultAndTermsVersion: '1.0',
+      };
+
+      it('las valida antes de crear la cuenta y no crea nada si faltan', async () => {
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockSignupConsents.assertAccepted.mockImplementationOnce(() => {
+          throw new BadRequestException('Debes autorizar');
+        });
+
+        await expect(service.signup(signupData)).rejects.toThrow(BadRequestException);
+        expect(mockUserRepo.save).not.toHaveBeenCalled();
+        expect(mockSignupConsents.record).not.toHaveBeenCalled();
+      });
+
+      it('guarda las dos aceptaciones con IP, agente y momento signup_email', async () => {
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockUserRepo.save.mockResolvedValue(makeUser({ id: 'new-user-id' }));
+        mockProfileRepo.save.mockResolvedValue({ id: 'p-1', accountType: AccountType.TRIAL });
+
+        await service.signup({ ...signupData, ...accepted }, 'Mozilla/5.0', { ip: '203.0.113.9' });
+
+        expect(mockSignupConsents.assertAccepted).toHaveBeenCalledWith(
+          expect.objectContaining(accepted),
+        );
+        expect(mockSignupConsents.record).toHaveBeenCalledWith('new-user-id', 'signup_email', {
           ip: '203.0.113.9',
           userAgent: 'Mozilla/5.0',
         });

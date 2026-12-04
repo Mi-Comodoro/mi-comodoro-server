@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  Equals,
   IsEmail,
   IsEnum,
   IsISO31661Alpha2,
@@ -90,6 +92,46 @@ export class SignUpDto {
   @IsString()
   @MaxLength(20)
   acceptedPolicyVersion?: string;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'Casilla 1: autoriza el tratamiento de sus datos personales según la política de privacidad. Debe ser exactamente true.',
+  })
+  @Transform(({ obj }) => obj.acceptedDataProcessing)
+  @Equals(true, {
+    message:
+      'Debes autorizar el tratamiento de tus datos personales según la política de privacidad para crear tu cuenta.',
+  })
+  acceptedDataProcessing: boolean;
+
+  @ApiProperty({
+    example: '2.0',
+    description:
+      'Versión de la política de privacidad que la persona vio. Debe coincidir con la vigente en el servidor (GET /legal/versions, campo dataProcessingVersion).',
+  })
+  @IsString({ message: 'Debes enviar la versión de la política de privacidad que viste.' })
+  dataProcessingVersion: string;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'Casilla 2: confirma que es mayor de edad y acepta los términos de la prueba cerrada. Debe ser exactamente true.',
+  })
+  @Transform(({ obj }) => obj.acceptedAdultAndTerms)
+  @Equals(true, {
+    message:
+      'Debes confirmar que eres mayor de edad y aceptar los términos de la prueba cerrada para crear tu cuenta.',
+  })
+  acceptedAdultAndTerms: boolean;
+
+  @ApiProperty({
+    example: '1.0',
+    description:
+      'Versión de los términos de la prueba cerrada que la persona vio. Debe coincidir con la vigente en el servidor (GET /legal/versions, campo adultAndTermsVersion).',
+  })
+  @IsString({ message: 'Debes enviar la versión de los términos que viste.' })
+  adultAndTermsVersion: string;
 
   @ApiPropertyOptional({
     description:

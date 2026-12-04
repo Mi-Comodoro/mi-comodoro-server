@@ -42,3 +42,28 @@ evidencia**. Qué conservar tras una supresión es una decisión para el abogado
   de Google; no se ha probado de punta a punta porque requiere un token real de Firebase.
 - Aún no hay revocación desde la aplicación: se hace por correo (procedimiento en Notion).
 - Los **Términos y Condiciones** no existen todavía y no tienen su propia aceptación.
+
+## Aceptaciones del registro (tabla `consents`)
+
+Independiente del interruptor `LEGAL_CONSENT_REQUIRED`: **siempre** se exigen, al crear la cuenta por correo
+(`POST /auth/signup`) y al crearla con Google (`POST /auth/google`, solo cuando el usuario no existe), dos
+aceptaciones. Quien ya existe en Google inicia sesión sin enviar nada.
+
+| Campo del cuerpo | Tipo | Regla |
+|---|---|---|
+| `acceptedDataProcessing` | boolean | debe ser exactamente `true` |
+| `dataProcessingVersion` | string | debe ser la vigente (`DATA_PROCESSING_VERSION`, hoy `2.0`) |
+| `acceptedAdultAndTerms` | boolean | debe ser exactamente `true` |
+| `adultAndTermsVersion` | string | debe ser la vigente (`ADULT_AND_TERMS_VERSION`, hoy `1.0`) |
+
+En Google van dentro de `data`, junto a `idToken` y `name`. Las versiones vigentes son constantes de
+`legal/consents.constants.ts` y las expone `GET /legal/versions`. Errores 400, todos en español: faltan casillas
+(`error: "ConsentsRequired"` o `"BadRequest"` si lo rechaza el DTO) y versión desactualizada
+(`error: "ConsentVersionOutdated"`: el cliente debe recargar los textos).
+
+Se guarda una fila por aceptación en `consents`: usuario, tipo (`data_processing`, `adult_and_terms`), versión,
+momento (`signup_email`, `signup_google`, `reaceptacion`), fecha UTC puesta por la base de datos, IP y agente de
+usuario. Las filas nunca se editan.
+
+**`consents` no tiene llave foránea a `users` y el borrado de cuenta NO la toca**: qué evidencia se conserva tras
+eliminar la cuenta lo decide el abogado. No agregarla a `AccountDeletionService.purgeUser` sin esa decisión.
