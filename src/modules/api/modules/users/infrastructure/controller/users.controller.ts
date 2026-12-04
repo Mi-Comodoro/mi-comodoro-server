@@ -3,6 +3,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
+import { AllowPendingDeletion } from '@/common/decorators/allow-pending-deletion.decorator';
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
 import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
@@ -55,6 +56,7 @@ export class UsersController {
 
   @Get('/me')
   @UseGuards(AuthGuard('jwt'))
+  @AllowPendingDeletion()
   @HttpCode(200)
   @ApiOkResponse({ type: WrapperResponseMeDto })
   @ApiErrorResponse(401, 'Unauthorized')

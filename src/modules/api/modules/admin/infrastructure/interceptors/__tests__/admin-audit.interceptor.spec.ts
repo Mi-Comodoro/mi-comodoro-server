@@ -114,9 +114,7 @@ describe('AdminAuditInterceptor', () => {
   it('un error al auditar no rompe la petición y deja un warn', async () => {
     audit.log.mockRejectedValue(new Error('db caída'));
     const { ctx, reflector } = build({});
-    const result = await firstValueFrom(
-      make(reflector).intercept(ctx, { handle: () => of('ok') }),
-    );
+    const result = await firstValueFrom(make(reflector).intercept(ctx, { handle: () => of('ok') }));
     await flush();
     expect(result).toBe('ok');
     expect(logger.warn).toHaveBeenCalledTimes(1);

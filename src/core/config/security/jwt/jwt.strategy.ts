@@ -49,6 +49,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       email: payload.email,
       role: payload.role,
       tokenVersion: currentVersion,
+      // Cuenta desactivada: lo lee AccountDisabledInterceptor sin consultar de nuevo
+      deletionRequestedAt: user.deletionRequestedAt ?? null,
+      deletionScheduledAt: user.deletionScheduledAt ?? null,
+      timezone: user.timezone,
     };
   }
 }

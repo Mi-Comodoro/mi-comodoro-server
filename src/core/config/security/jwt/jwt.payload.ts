@@ -10,4 +10,8 @@ export interface JwtPayload {
   tokenVersion?: number;
   /** 'ws': token de un solo propósito para el handshake del WebSocket (vida corta). */
   typ?: 'ws';
+  /** Solo los rellena JwtStrategy desde la base de datos (no viajan en el token): eliminación pendiente */
+  deletionRequestedAt?: Date | null;
+  deletionScheduledAt?: Date | null;
+  timezone?: string;
 }

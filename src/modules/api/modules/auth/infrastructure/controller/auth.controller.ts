@@ -10,6 +10,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 
+import { AllowPendingDeletion } from '@/common/decorators/allow-pending-deletion.decorator';
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
 import { usePassword } from '@/common/utils';
@@ -125,6 +126,7 @@ export class AuthController {
 
   @Post('/logout')
   @UseGuards(AuthGuard('jwt'))
+  @AllowPendingDeletion()
   @HttpCode(200)
   @ApiBearerAuth('bearerAuth')
   @ApiOperation({ summary: 'Cerrar sesion e invalidar los tokens activos del usuario' })

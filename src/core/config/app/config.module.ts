@@ -21,6 +21,19 @@ const envFilePath: string = getEnvironmentPath();
           .required(),
         APP_URL: Joi.string().required(),
         APP_PORT: Joi.number().default(DEFAULT_PORT).required(),
+        // Plazo entre pedir la eliminación y el borrado permanente: máximo 30 días (se rechaza al arrancar)
+        ACCOUNT_DELETION_RETENTION_DAYS: Joi.number()
+          .integer()
+          .min(1)
+          .max(30)
+          .default(30)
+          .messages({
+            'number.max': 'ACCOUNT_DELETION_RETENTION_DAYS no puede superar 30 días',
+            'number.min': 'ACCOUNT_DELETION_RETENTION_DAYS debe ser de al menos 1 día',
+            'number.base':
+              'ACCOUNT_DELETION_RETENTION_DAYS debe ser un número de días entre 1 y 30',
+            'number.integer': 'ACCOUNT_DELETION_RETENTION_DAYS debe ser un número entero de días',
+          }),
         // Obligatoria solo en producción (lista blanca CORS); en local/development se permite cualquier origen
         FRONTEND_URL: Joi.string().when('NODE_ENV', {
           is: 'production',

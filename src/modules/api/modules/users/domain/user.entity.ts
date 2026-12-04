@@ -15,6 +15,8 @@ export interface User {
   readonly handle?: string | null;
   readonly nulledAt?: Date | null;
   readonly timezone?: string;
+  readonly deletionRequestedAt?: Date | null;
+  readonly deletionScheduledAt?: Date | null;
   readonly createdAt?: Date;
   readonly updatedAt?: Date;
 }

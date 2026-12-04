@@ -14,6 +14,8 @@ import {
 import { Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 
+import { AccountDisabledException } from '@/common/exceptions/account-disabled.exception';
+
 import { LoggerProviderService } from '../providers';
 
 interface ErrorResponse {
@@ -21,6 +23,8 @@ interface ErrorResponse {
   message: string;
   error: string;
   statusCode: number;
+  /** Solo con error AccountDisabled: hasta cuándo se puede reactivar la cuenta */
+  deletionScheduledAt?: Date | null;
 }
 
 /** Postgres: invalid_text_representation (p. ej. un id que no es un UUID) */
@@ -110,6 +114,9 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       error,
       statusCode: status,
     };
+    if (exception instanceof AccountDisabledException) {
+      json.deletionScheduledAt = exception.deletionScheduledAt;
+    }
 
     response.status(status).json(json);
   }

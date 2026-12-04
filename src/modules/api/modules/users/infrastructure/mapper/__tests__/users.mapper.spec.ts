@@ -46,5 +46,20 @@ describe('UserMapper', () => {
       const client = UserMapper.toClient(user);
       expect((client.finances as unknown as Record<string, unknown>)?.id).toBe('fin-1');
     });
+
+    it('añade accountStatus ACTIVE y sin fecha en una cuenta normal', () => {
+      const client = UserMapper.toClient(makeUser()) as Record<string, unknown>;
+      expect(client.accountStatus).toBe('ACTIVE');
+      expect(client.deletionScheduledAt).toBeNull();
+    });
+
+    it('con la eliminación pendiente añade DELETION_PENDING y la fecha límite', () => {
+      const scheduled = new Date('2027-01-05T12:00:00.000Z');
+      const client = UserMapper.toClient(
+        makeUser({ deletionRequestedAt: new Date(), deletionScheduledAt: scheduled }),
+      ) as Record<string, unknown>;
+      expect(client.accountStatus).toBe('DELETION_PENDING');
+      expect(client.deletionScheduledAt).toEqual(scheduled);
+    });
   });
 });

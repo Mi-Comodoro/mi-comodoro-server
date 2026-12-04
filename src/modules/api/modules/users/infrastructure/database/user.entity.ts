@@ -46,6 +46,12 @@ export class UserEntity {
   nulledAt?: Date | null;
   @Column({ default: 'America/Bogota' })
   timezone: string;
+  /** Cuándo la persona pidió eliminar su cuenta (cuenta desactivada mientras no sea null) */
+  @Column({ name: 'deletion_requested_at', type: 'timestamptz', nullable: true })
+  deletionRequestedAt?: Date | null;
+  /** Cuándo se borrará de forma permanente si no cancela */
+  @Column({ name: 'deletion_scheduled_at', type: 'timestamptz', nullable: true })
+  deletionScheduledAt?: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
