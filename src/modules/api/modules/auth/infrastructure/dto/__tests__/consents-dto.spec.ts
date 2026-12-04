@@ -55,3 +55,25 @@ describe('DTO de registro: aceptaciones', () => {
     ).toEqual([]);
   });
 });
+
+describe('DTO de registro con CONSENTS_REQUIRED=false', () => {
+  const original = process.env.CONSENTS_REQUIRED;
+  beforeEach(() => {
+    process.env.CONSENTS_REQUIRED = 'false';
+  });
+  afterEach(() => {
+    if (original === undefined) delete process.env.CONSENTS_REQUIRED;
+    else process.env.CONSENTS_REQUIRED = original;
+  });
+
+  it('SignUpDto no exige los campos (los valida el servicio si llegan)', async () => {
+    expect(await messagesOf(SignUpDto, base)).toEqual([]);
+    expect(await messagesOf(SignUpDto, { ...base, ...accepted })).toEqual([]);
+  });
+
+  it('acceptedAt sigue prohibido', async () => {
+    expect(await messagesOf(SignUpDto, { ...base, acceptedAt: '2001-01-01' })).toEqual([
+      'property acceptedAt should not exist',
+    ]);
+  });
+});

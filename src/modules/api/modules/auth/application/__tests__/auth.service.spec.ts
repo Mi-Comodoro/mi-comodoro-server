@@ -145,6 +145,7 @@ describe('AuthService', () => {
       };
 
       it('las exige y las guarda (signup_google) solo cuando CREA la cuenta', async () => {
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(true);
         await verified();
         mockUserRepo.findByEmail.mockResolvedValue(null);
         mockUserRepo.save.mockResolvedValue({
@@ -303,7 +304,20 @@ describe('AuthService', () => {
         expect(mockSignupConsents.record).not.toHaveBeenCalled();
       });
 
+      it('con el interruptor apagado y sin campos, crea la cuenta y no guarda nada', async () => {
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockUserRepo.save.mockResolvedValue(makeUser({ id: 'new-user-id' }));
+        mockProfileRepo.save.mockResolvedValue({ id: 'p-1', accountType: AccountType.TRIAL });
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(false);
+
+        const result = await service.signup(signupData);
+
+        expect(result.token).toBe('signed-jwt-token');
+        expect(mockSignupConsents.record).not.toHaveBeenCalled();
+      });
+
       it('guarda las dos aceptaciones con IP, agente y momento signup_email', async () => {
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(true);
         mockUserRepo.findByEmail.mockResolvedValue(null);
         mockUserRepo.save.mockResolvedValue(makeUser({ id: 'new-user-id' }));
         mockProfileRepo.save.mockResolvedValue({ id: 'p-1', accountType: AccountType.TRIAL });

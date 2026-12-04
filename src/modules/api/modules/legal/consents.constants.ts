@@ -25,6 +25,15 @@ export const CURRENT_CONSENT_VERSIONS: Record<ConsentType, string> = {
   [CONSENT_TYPE_ADULT_AND_TERMS]: ADULT_AND_TERMS_VERSION,
 };
 
+/**
+ * Interruptor CONSENTS_REQUIRED. ENCENDIDO por defecto: si la variable falta, está vacía o tiene cualquier
+ * valor distinto de «false», las aceptaciones son obligatorias (producción nunca queda sin exigirlas).
+ * Solo el texto «false» (sin importar mayúsculas) las vuelve opcionales.
+ */
+export const isConsentsRequired = (
+  env: Record<string, string | undefined> = process.env,
+): boolean => (env.CONSENTS_REQUIRED ?? '').trim().toLowerCase() !== 'false';
+
 export const CONSENT_MESSAGES = {
   dataProcessingRequired:
     'Debes autorizar el tratamiento de tus datos personales según la política de privacidad para crear tu cuenta.',

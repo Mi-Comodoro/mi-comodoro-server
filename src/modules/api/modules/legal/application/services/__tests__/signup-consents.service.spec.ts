@@ -4,6 +4,7 @@ import {
   ADULT_AND_TERMS_VERSION,
   CONSENT_MESSAGES,
   DATA_PROCESSING_VERSION,
+  isConsentsRequired,
 } from '../../../consents.constants';
 import {
   ConsentsRequiredException,
@@ -140,6 +141,72 @@ describe('SignupConsentsService', () => {
       const logged = (logger.info as jest.Mock).mock.calls.map((c) => c.join(' ')).join(' ');
       expect(logged).not.toContain('203.0.113.9');
       expect(logged).not.toContain('Mozilla');
+    });
+  });
+});
+
+describe('SignupConsentsService con CONSENTS_REQUIRED', () => {
+  const original = process.env.CONSENTS_REQUIRED;
+  const service = new SignupConsentsService({ saveMany: jest.fn() }, {
+    info: jest.fn(),
+  } as unknown as LoggerProviderService);
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.CONSENTS_REQUIRED;
+    else process.env.CONSENTS_REQUIRED = original;
+  });
+
+  it.each([undefined, '', 'true', 'TRUE', '1', 'cualquier cosa'])(
+    'encendido por defecto (valor %p): sin campos se rechaza',
+    (value) => {
+      if (value === undefined) delete process.env.CONSENTS_REQUIRED;
+      else process.env.CONSENTS_REQUIRED = value;
+      expect(isConsentsRequired()).toBe(true);
+      expect(() => service.assertAccepted({})).toThrow(ConsentsRequiredException);
+    },
+  );
+
+  it('encendido: con todo válido devuelve true', () => {
+    delete process.env.CONSENTS_REQUIRED;
+    expect(service.assertAccepted(valid)).toBe(true);
+  });
+
+  describe('apagado (false)', () => {
+    beforeEach(() => {
+      process.env.CONSENTS_REQUIRED = ' False ';
+    });
+
+    it('sin ningún campo deja pasar y no hay nada que guardar', () => {
+      expect(isConsentsRequired()).toBe(false);
+      expect(service.assertAccepted({})).toBe(false);
+    });
+
+    it('con todo válido devuelve true para que se guarde', () => {
+      expect(service.assertAccepted(valid)).toBe(true);
+    });
+
+    it('si llega un valor inválido se rechaza igual', () => {
+      expect(() => service.assertAccepted({ ...valid, acceptedDataProcessing: false })).toThrow(
+        ConsentsRequiredException,
+      );
+      expect(() => service.assertAccepted({ ...valid, dataProcessingVersion: '1.0' })).toThrow(
+        ConsentVersionOutdatedException,
+      );
+    });
+
+    it('si llega solo una parte se rechaza (no se guarda una aceptación a medias)', () => {
+      expect(() => service.assertAccepted({ acceptedDataProcessing: true })).toThrow(
+        ConsentsRequiredException,
+      );
+      expect(() =>
+        service.assertAccepted({ dataProcessingVersion: '2.0' as unknown as string }),
+      ).toThrow(ConsentsRequiredException);
+    });
+
+    it('una versión que no es texto da 400 y no un error interno', () => {
+      expect(() =>
+        service.assertAccepted({ ...valid, adultAndTermsVersion: 5 as unknown as string }),
+      ).toThrow(ConsentVersionOutdatedException);
     });
   });
 });

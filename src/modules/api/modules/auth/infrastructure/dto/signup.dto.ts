@@ -10,11 +10,13 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 import { PASSWORD_REGEX } from '@/common/constants';
 import { AccountType } from '@/common/enums/account-type.enum';
 
+import { isConsentsRequired } from '../../../legal/consents.constants';
 import { FinancialProfileEnum, GenderEnum, UsageEnum } from '../../../shared/enum/enum';
 import { SignInResponseDataDto } from './signin.dto';
 
@@ -96,8 +98,9 @@ export class SignUpDto {
   @ApiProperty({
     example: true,
     description:
-      'Casilla 1: autoriza el tratamiento de sus datos personales según la política de privacidad. Debe ser exactamente true.',
+      'Casilla 1: autoriza el tratamiento de sus datos personales según la política de privacidad. Debe ser exactamente true. Obligatoria salvo con CONSENTS_REQUIRED=false (entonces opcional, pero si llega se valida).',
   })
+  @ValidateIf(() => isConsentsRequired())
   @Transform(({ obj }) => obj.acceptedDataProcessing)
   @Equals(true, {
     message:
@@ -108,16 +111,18 @@ export class SignUpDto {
   @ApiProperty({
     example: '2.0',
     description:
-      'Versión de la política de privacidad que la persona vio. Debe coincidir con la vigente en el servidor (GET /legal/versions, campo dataProcessingVersion).',
+      'Versión de la política de privacidad que la persona vio. Obligatoria salvo con CONSENTS_REQUIRED=false; si llega debe coincidir con la vigente en el servidor (GET /legal/versions, campo dataProcessingVersion).',
   })
+  @ValidateIf(() => isConsentsRequired())
   @IsString({ message: 'Debes enviar la versión de la política de privacidad que viste.' })
   dataProcessingVersion: string;
 
   @ApiProperty({
     example: true,
     description:
-      'Casilla 2: confirma que es mayor de edad y acepta los términos de la prueba cerrada. Debe ser exactamente true.',
+      'Casilla 2: confirma que es mayor de edad y acepta los términos de la prueba cerrada. Debe ser exactamente true. Obligatoria salvo con CONSENTS_REQUIRED=false (entonces opcional, pero si llega se valida).',
   })
+  @ValidateIf(() => isConsentsRequired())
   @Transform(({ obj }) => obj.acceptedAdultAndTerms)
   @Equals(true, {
     message:
@@ -128,8 +133,9 @@ export class SignUpDto {
   @ApiProperty({
     example: '1.0',
     description:
-      'Versión de los términos de la prueba cerrada que la persona vio. Debe coincidir con la vigente en el servidor (GET /legal/versions, campo adultAndTermsVersion).',
+      'Versión de los términos de la prueba cerrada que la persona vio. Obligatoria salvo con CONSENTS_REQUIRED=false; si llega debe coincidir con la vigente en el servidor (GET /legal/versions, campo adultAndTermsVersion).',
   })
+  @ValidateIf(() => isConsentsRequired())
   @IsString({ message: 'Debes enviar la versión de los términos que viste.' })
   adultAndTermsVersion: string;
 
