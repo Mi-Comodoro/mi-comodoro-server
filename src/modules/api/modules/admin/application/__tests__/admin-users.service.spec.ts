@@ -123,6 +123,58 @@ describe('AdminUsersService', () => {
       const result = await service.findById('user-1');
       expect(result.id).toBe('user-1');
     });
+
+    const withSecrets = () =>
+      makeUserEntity({
+        password: '$argon2id$hash',
+        tokenVersion: 7,
+        provider: 'GOOGLE',
+        handle: 'test',
+        timezone: 'America/Bogota',
+        userProfile: {
+          id: 'profile-1',
+          name: 'Test',
+          displayName: 'Test User',
+          phone: '+573001234567',
+          country: 'CO',
+          accountType: 'TRIAL',
+          isActive: true,
+          gender: 'X',
+          photo: 'https://x/y.png',
+        },
+      });
+
+    it('devuelve solo los campos del panel aunque la entidad traiga más', async () => {
+      mockUserRepo.findOne.mockResolvedValue(withSecrets());
+      const result = await service.findById('user-1');
+      expect(Object.keys(result).sort()).toEqual(
+        [
+          'accountType',
+          'country',
+          'createdAt',
+          'displayName',
+          'email',
+          'id',
+          'isActive',
+          'name',
+          'phone',
+          'role',
+        ].sort(),
+      );
+      expect(result).not.toHaveProperty('password');
+      expect(result).not.toHaveProperty('tokenVersion');
+      expect(result).not.toHaveProperty('provider');
+      expect(JSON.stringify(result)).not.toContain('argon2');
+    });
+
+    it('el PATCH devuelve el mismo detalle', async () => {
+      mockUserRepo.findOne.mockResolvedValue(withSecrets());
+      mockUserRepo.update.mockResolvedValue(undefined);
+      const detail = await service.findById('user-1');
+      const result = await service.update('user-1', { role: 'admin' } as never, 'a-1', 'a@t.com');
+      expect(result).toEqual(detail);
+      expect(result).not.toHaveProperty('password');
+    });
   });
 
   // ─── update ────────────────────────────────────────────────────────────────
@@ -234,6 +286,21 @@ describe('AdminUsersService', () => {
       );
       expect(mockAuditLogService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'USER_DELETED' }),
+      );
+    });
+
+    it('USER_DELETED guarda el rol y no el correo', async () => {
+      mockUserRepo.findOne.mockResolvedValue(makeUserEntity());
+      mockUserRepo.update.mockResolvedValue(undefined);
+      mockAuditLogService.log.mockResolvedValue(undefined);
+
+      await service.softDelete('user-1', 'admin-1', 'admin@test.com');
+
+      const entry = mockAuditLogService.log.mock.calls[0][0];
+      expect(entry.targetId).toBe('user-1');
+      expect(entry.before).toEqual({ role: 'user' });
+      expect(JSON.stringify(entry.before) + JSON.stringify(entry.after)).not.toContain(
+        'test@test.com',
       );
     });
   });

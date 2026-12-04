@@ -6,7 +6,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import type { BetaAccessStatus } from '../../../domain/beta-access-request';
+import type { BetaAccessStatus, InviteEmailStatus } from '../../../domain/beta-access-request';
 
 @Entity('beta_access_requests')
 export class BetaAccessRequestEntity {
@@ -36,6 +36,12 @@ export class BetaAccessRequestEntity {
 
   @Column({ name: 'invite_expires_at', type: 'timestamptz', nullable: true })
   inviteExpiresAt: Date | null;
+
+  @Column({ name: 'invite_email_status', type: 'varchar', length: 10, nullable: true })
+  inviteEmailStatus: InviteEmailStatus | null;
+
+  @Column({ name: 'invite_email_sent_at', type: 'timestamptz', nullable: true })
+  inviteEmailSentAt: Date | null;
 
   @Column({ name: 'registered_user_id', type: 'uuid', nullable: true })
   registeredUserId: string | null;

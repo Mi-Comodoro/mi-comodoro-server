@@ -42,7 +42,10 @@ export class AdminBetaAccessController {
 
   @Get()
   @ApiOperation({ summary: 'Listar solicitudes de acceso a la beta' })
-  @ApiOkResponse({ description: 'Solicitudes (nunca incluye el token de invitación)' })
+  @ApiOkResponse({
+    description:
+      'Solicitudes, con inviteEmailStatus e inviteEmailSentAt (nunca incluye el token de invitación)',
+  })
   @ApiForbiddenResponse({ description: 'Requiere rol ADMIN o SUPER_ADMIN' })
   async list(@Query() query: ListBetaRequestsQueryDto) {
     return await this.service.list(query.status);
@@ -64,7 +67,10 @@ export class AdminBetaAccessController {
       'Aprobar (o volver a emitir la invitación). El token solo se devuelve en esta respuesta',
   })
   @ApiParam({ name: 'id', type: String })
-  @ApiOkResponse({ description: '{ id, email, inviteToken, inviteExpiresAt }' })
+  @ApiOkResponse({
+    description:
+      '{ id, email, inviteToken, inviteExpiresAt, inviteEmailStatus, inviteEmailSentAt }',
+  })
   @ApiForbiddenResponse({ description: 'Requiere rol ADMIN o SUPER_ADMIN' })
   async approve(
     @Param('id', ParseUUIDPipe) id: string,

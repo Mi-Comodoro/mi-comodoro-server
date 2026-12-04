@@ -5,6 +5,7 @@ import { LoggerProviderService } from '@/core/providers';
 
 import { AuditLogService } from '../admin/application/audit-log.service';
 import { AuditLogEntity } from '../admin/infrastructure/database/entities/audit-log.entity';
+import { MailModule } from '../mail/mail.module';
 import { BetaAccessService } from './application/services/beta-access.service';
 import { BetaAccessPurgeCron } from './application/services/beta-access-purge.cron';
 import { AdminBetaAccessController } from './infrastructure/controller/admin-beta-access.controller';
@@ -13,7 +14,7 @@ import { BetaAccessRequestEntity } from './infrastructure/database/entities/beta
 import { BetaAccessRepositoryImpl } from './infrastructure/repositories/beta-access.repository.impl';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([BetaAccessRequestEntity, AuditLogEntity])],
+  imports: [TypeOrmModule.forFeature([BetaAccessRequestEntity, AuditLogEntity]), MailModule],
   controllers: [BetaAccessController, AdminBetaAccessController],
   providers: [
     BetaAccessService,

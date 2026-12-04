@@ -13,7 +13,7 @@ import { UsersService } from '../../application/services/users.service';
 import { CheckPhoneQueryDto, CheckPhoneResponseDto } from '../dto/check-phone.dto';
 import { WrapperResponseMeDto } from '../dto/me.dto';
 import { OnboardingDto } from '../dto/onboarding.dto';
-import { SearchUsersQueryDto } from '../dto/search-users.dto';
+import { SearchUserResultDto, SearchUsersQueryDto } from '../dto/search-users.dto';
 import { UpdateHandleDto } from '../dto/update-handle.dto';
 import { UpdateUserDto } from '../dto/update-user.dto';
 
@@ -92,9 +92,12 @@ export class UsersController {
   @Get('/search')
   @UseGuards(AuthGuard('jwt'))
   @ApiBearerAuth('bearerAuth')
-  @ApiOperation({ summary: 'Buscar usuarios por handle' })
+  @ApiOperation({ summary: 'Buscar usuarios por handle (mínimo 2 letras)' })
   @ApiQuery({ name: 'q', required: true, example: 'miguel' })
-  @ApiOkResponse({ description: 'Lista de usuarios encontrados' })
+  @ApiOkResponse({
+    description: 'Cuentas activas que coinciden (máximo 20): solo id, handle, displayName y photo',
+    type: [SearchUserResultDto],
+  })
   @ApiErrorResponse(401, 'Unauthorized')
   async searchUsers(@CurrentUser() user: JwtPayload, @Query() query: SearchUsersQueryDto) {
     this.logger.info(this.context, `Searching users (requested by ${user.userId})`);

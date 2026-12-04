@@ -4,6 +4,7 @@ import * as Joi from 'joi';
 
 import { DEFAULT_PORT } from '../../../common/constants';
 import { getEnvironmentPath } from '../../../common/helpers/environment.helpers';
+import { mailEnvValidation } from '../../../modules/api/modules/mail/mail.config';
 import { AppConfigService } from './config.service';
 import appRegister from './register';
 
@@ -40,6 +41,7 @@ const envFilePath: string = getEnvironmentPath();
           then: Joi.required(),
           otherwise: Joi.optional().allow(''),
         }),
+        ...mailEnvValidation,
       }),
     }),
   ],
