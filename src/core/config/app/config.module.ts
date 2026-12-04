@@ -27,7 +27,7 @@ const envFilePath: string = getEnvironmentPath();
           .default('development')
           .required(),
         APP_URL: Joi.string().trim().allow(''), // defecto: http://localhost:<APP_PORT>
-        APP_PORT: Joi.number(), // defecto: 9000 (ver env-defaults.ts)
+        APP_PORT: Joi.number().required(), // obligatoria, sin defecto
         // Plazo entre pedir la eliminación y el borrado permanente: máximo 30 días (se rechaza al arrancar)
         ACCOUNT_DELETION_RETENTION_DAYS: Joi.number()
           .integer()

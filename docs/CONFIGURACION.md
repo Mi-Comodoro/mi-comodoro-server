@@ -10,6 +10,6 @@ Si una de estas variables falta (o está vacía), la API arranca igual con el de
 | `JWT_EXPIRES_IN` | `15m` (formato `15m`, `1h`, `7d`; uno inválido impide arrancar)                                          | `.env` del entorno                                                       |
 | `FRONTEND_URL`   | `http://localhost:3000` solo fuera de producción; **en producción es obligatoria** y sin ella no arranca | `.env` del entorno                                                       |
 
-Sin defecto (siguen obligatorias): `JWT_SECRET`, `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD`, `FB_*` y, con `MAIL_ENABLED=true`, `RESEND_API_KEY`, `MAIL_FROM` y `MAIL_LINK_BASE_URL`.
+Sin defecto (siguen obligatorias): `APP_PORT`, `NODE_ENV`, `JWT_SECRET`, `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PASSWORD`, `FB_*` y, con `MAIL_ENABLED=true`, `RESEND_API_KEY`, `MAIL_FROM` y `MAIL_LINK_BASE_URL`.
 
 Código: `src/core/config/env-defaults.ts`.

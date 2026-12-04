@@ -20,7 +20,7 @@ describe('env-defaults', () => {
       FRONTEND_URL: 'http://localhost:3000',
     });
     expect(getUsedEnvDefaults().sort()).toEqual(
-      ['APP_NAME', 'APP_URL', 'APP_PORT', 'FRONTEND_URL', 'JWT_EXPIRES_IN', 'SWAGGER_URL'].sort(),
+      ['APP_NAME', 'APP_URL', 'FRONTEND_URL', 'JWT_EXPIRES_IN', 'SWAGGER_URL'].sort(),
     );
   });
 

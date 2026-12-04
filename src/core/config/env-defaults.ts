@@ -31,8 +31,9 @@ export function applyEnvDefaults(env: Env): Env {
   };
 
   if (isMissing(result.APP_NAME)) use('APP_NAME', DEFAULT_APP_NAME);
-  if (isMissing(result.APP_PORT)) use('APP_PORT', String(DEFAULT_PORT));
-  if (isMissing(result.APP_URL)) use('APP_URL', `http://localhost:${result.APP_PORT}`);
+  // APP_PORT es obligatoria (se valida antes); el respaldo solo evita un `undefined` en la URL
+  const port = isMissing(result.APP_PORT) ? DEFAULT_PORT : result.APP_PORT;
+  if (isMissing(result.APP_URL)) use('APP_URL', `http://localhost:${port}`);
   if (isMissing(result.SWAGGER_URL)) use('SWAGGER_URL', `${result.APP_URL}/api-docs`);
   if (isMissing(result.JWT_EXPIRES_IN)) use('JWT_EXPIRES_IN', DEFAULT_JWT_EXPIRES_IN);
   if (isMissing(result.FRONTEND_URL) && result.NODE_ENV !== 'production') {
