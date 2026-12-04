@@ -5,6 +5,7 @@ import type { StringValue } from 'ms';
 import { getErrorMessage } from '@/common/helpers/error.helpers';
 import { LoggerProviderService } from '@/core/providers';
 
+import { getJwtExpiresIn } from '../../env-defaults';
 import { JwtPayload } from './jwt.payload';
 
 export const WS_TOKEN_TTL: StringValue = '60s';
@@ -22,7 +23,7 @@ export class JwtProvider {
     try {
       return this.jwtService.sign(payload, {
         secret: process.env.JWT_SECRET,
-        expiresIn: process.env.JWT_EXPIRES_IN as StringValue,
+        expiresIn: getJwtExpiresIn() as StringValue,
       });
     } catch (error) {
       this.logger.error(this.context, getErrorMessage(error));
