@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -89,6 +90,7 @@ export class SignupConsentsService implements OnModuleInit {
     userId: string,
     moment: ConsentMoment,
     context: ConsentContext = {},
+    manager?: EntityManager,
   ): Promise<Consent[]> {
     const versions = getCurrentConsentVersions();
     const common = {
@@ -98,18 +100,21 @@ export class SignupConsentsService implements OnModuleInit {
       ip: clip(context.ip, 64),
       userAgent: clip(context.userAgent, 255),
     };
-    const saved = await this.repository.saveMany([
-      {
-        ...common,
-        consentType: CONSENT_TYPE_DATA_PROCESSING,
-        version: versions[CONSENT_TYPE_DATA_PROCESSING],
-      },
-      {
-        ...common,
-        consentType: CONSENT_TYPE_ADULT_AND_TERMS,
-        version: versions[CONSENT_TYPE_ADULT_AND_TERMS],
-      },
-    ]);
+    const saved = await this.repository.saveMany(
+      [
+        {
+          ...common,
+          consentType: CONSENT_TYPE_DATA_PROCESSING,
+          version: versions[CONSENT_TYPE_DATA_PROCESSING],
+        },
+        {
+          ...common,
+          consentType: CONSENT_TYPE_ADULT_AND_TERMS,
+          version: versions[CONSENT_TYPE_ADULT_AND_TERMS],
+        },
+      ],
+      manager,
+    );
     this.logger.info(
       this.context,
       `Aceptaciones del registro (${moment}) guardadas para ${userId}`,

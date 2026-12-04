@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -16,15 +16,18 @@ export class UserProfileRepositoryImpl implements UserProfileRepository {
     @InjectRepository(UserProfileEntity)
     private readonly userProfileRepository: Repository<UserProfileEntity>,
   ) {}
-  async save(userProfile: UserProfile): Promise<UserProfile> {
+  async save(userProfile: UserProfile, manager?: EntityManager): Promise<UserProfile> {
     this.logger.info(this.context, 'Creating user-profile');
     try {
       const accountData = {
         ...userProfile,
         gender: userProfile.gender as unknown as GenderEnum,
       };
-      const newUserProfile = this.userProfileRepository.create(accountData);
-      const saved = (await this.userProfileRepository.save(newUserProfile)) as UserProfile;
+      const repository = manager
+        ? manager.getRepository(UserProfileEntity)
+        : this.userProfileRepository;
+      const newUserProfile = repository.create(accountData);
+      const saved = (await repository.save(newUserProfile)) as UserProfile;
       return saved;
     } catch (error) {
       throw error;

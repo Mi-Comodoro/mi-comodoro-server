@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, IsNull, Not, Repository, UpdateResult } from 'typeorm';
+import { EntityManager, ILike, IsNull, Not, Repository, UpdateResult } from 'typeorm';
 
 import { getErrorMessage } from '@/common/helpers/error.helpers';
 import { LoggerProviderService } from '@/core/providers';
@@ -56,10 +56,11 @@ export class UserRepositoryImpl implements UserRepository {
     return rows.map((r) => r.id);
   }
 
-  async save(user: Omit<User, 'userProfile'>): Promise<User> {
+  async save(user: Omit<User, 'userProfile'>, manager?: EntityManager): Promise<User> {
     try {
-      const userData = this.userRepository.create(user);
-      return await this.userRepository.save(userData);
+      const repository = manager ? manager.getRepository(UserEntity) : this.userRepository;
+      const userData = repository.create(user);
+      return await repository.save(userData);
     } catch (error) {
       this.logger.error(this.context, 'Error creating user', getErrorMessage(error));
       throw error;

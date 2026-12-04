@@ -1,7 +1,9 @@
 import {
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -10,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { DecodedIdToken, getAuth } from 'firebase-admin/auth';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { AccountType } from '@/common/enums/account-type.enum';
 import {
@@ -54,6 +57,7 @@ export class AuthService {
     private readonly consentService: ConsentService,
     private readonly signupConsents: SignupConsentsService,
     private readonly betaAccessService: BetaAccessService,
+    private readonly dataSource: DataSource,
   ) {
     if (!getApps().length) {
       initializeApp({
@@ -104,10 +108,9 @@ export class AuthService {
           ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000)
           : null;
 
-      const userCreated: User = await this.userRepository.save(user);
       const newUserProfile: UserProfile = {
         id: randomUUID(),
-        userId: userCreated.id,
+        userId: user.id as string,
         name: data.name,
         displayName: data.displayName ?? '',
         gender: data.gender || 'prefer_not_to_say',
@@ -119,21 +122,22 @@ export class AuthService {
         phoneVerifiedAt: null,
         isActive: true,
       };
-      const userProfile: UserProfile = await this.accountRepository.save(newUserProfile);
-      await this.consentService.recordAcceptance(
-        userCreated.id as string,
-        data.acceptedPolicyVersion,
-        {
-          ip: context.ip,
-          userAgent,
-        },
-      );
-      if (consentsGiven) {
-        await this.signupConsents.record(userCreated.id as string, 'signup_email', {
-          ip: context.ip,
-          userAgent,
-        });
-      }
+      const evidence = { ip: context.ip, userAgent };
+      // Cuenta, perfil y aceptaciones en una sola transacción: si algo falla no queda cuenta sin evidencia
+      const { userCreated, userProfile } = await this.createAccountAtomically(async (manager) => {
+        const created: User = await this.userRepository.save(user, manager);
+        const profile: UserProfile = await this.accountRepository.save(newUserProfile, manager);
+        await this.consentService.recordAcceptance(
+          created.id as string,
+          data.acceptedPolicyVersion,
+          evidence,
+          manager,
+        );
+        if (consentsGiven) {
+          await this.signupConsents.record(created.id as string, 'signup_email', evidence, manager);
+        }
+        return { userCreated: created, userProfile: profile };
+      });
       await this.betaAccessService.markRegistered(
         data.email,
         data.inviteToken,
@@ -259,16 +263,9 @@ export class AuthService {
       const consentsGiven = this.signupConsents.assertAccepted(data);
       await this.betaAccessService.assertCanRegister(decodedToken.email!, data.inviteToken);
       this.logger.info(this.context, 'No user found for email, creating new user-profile');
-      const userCreated = await this.userRepository.save({
-        email: decodedToken.email!,
-        password: '',
-        provider: 'GOOGLE',
-        onboarding: 'PENDING',
-        tokenVersion: 0,
-      });
-
+      const newUserId = randomUUID();
       const newUserProfile: UserProfile = {
-        userId: userCreated.id as string,
+        userId: newUserId,
         name: name!,
         displayName: '',
         photo: decodedToken.picture?.split('?')[0],
@@ -279,18 +276,37 @@ export class AuthService {
         phoneVerifiedAt: null,
         isActive: true,
       };
-      const userProfile: UserProfile = await this.accountRepository.save(newUserProfile);
-      await this.consentService.recordAcceptance(
-        userCreated.id as string,
-        data.acceptedPolicyVersion,
-        { ip: context.ip, userAgent },
-      );
-      if (consentsGiven) {
-        await this.signupConsents.record(userCreated.id as string, 'signup_google', {
-          ip: context.ip,
-          userAgent,
-        });
-      }
+      const evidence = { ip: context.ip, userAgent };
+      // Cuenta, perfil y aceptaciones en una sola transacción: si algo falla no queda cuenta sin evidencia
+      const { userCreated, userProfile } = await this.createAccountAtomically(async (manager) => {
+        const created = await this.userRepository.save(
+          {
+            id: newUserId,
+            email: decodedToken.email!,
+            password: '',
+            provider: 'GOOGLE',
+            onboarding: 'PENDING',
+            tokenVersion: 0,
+          },
+          manager,
+        );
+        const profile: UserProfile = await this.accountRepository.save(newUserProfile, manager);
+        await this.consentService.recordAcceptance(
+          created.id as string,
+          data.acceptedPolicyVersion,
+          evidence,
+          manager,
+        );
+        if (consentsGiven) {
+          await this.signupConsents.record(
+            created.id as string,
+            'signup_google',
+            evidence,
+            manager,
+          );
+        }
+        return { userCreated: created, userProfile: profile };
+      });
       await this.betaAccessService.markRegistered(
         decodedToken.email!,
         data.inviteToken,
@@ -334,6 +350,28 @@ export class AuthService {
     response.refreshToken = refreshToken;
     response.expiresAt = expiresAt;
     return response;
+  }
+
+  /**
+   * Crea la cuenta y sus aceptaciones en una transacción. Si algo falla se revierte todo y la persona
+   * recibe un 500 claro, sin detalles técnicos (las excepciones HTTP se dejan pasar).
+   */
+  private async createAccountAtomically<T>(
+    work: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.dataSource.transaction(work);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      // Solo el nombre del error: el mensaje puede traer valores de la fila (correo, IP)
+      this.logger.error(
+        this.context,
+        `No se pudo crear la cuenta; se revirtió el registro (${(error as Error)?.name ?? 'error'})`,
+      );
+      throw new InternalServerErrorException(
+        'No pudimos completar tu registro. Inténtalo de nuevo en unos minutos.',
+      );
+    }
   }
 
   async refresh(rawRefreshToken: string, userAgent?: string | null) {
