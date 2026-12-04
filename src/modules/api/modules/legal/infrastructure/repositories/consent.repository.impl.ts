@@ -15,6 +15,7 @@ const toDomain = (entity: ConsentEntity): Consent => ({
   acceptedAt: entity.acceptedAt,
   ip: entity.ip,
   userAgent: entity.userAgent,
+  environment: entity.environment,
 });
 
 @Injectable()

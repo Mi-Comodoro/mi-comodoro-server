@@ -4,6 +4,12 @@ import * as Joi from 'joi';
 
 import { DEFAULT_PORT } from '../../../common/constants';
 import { getEnvironmentPath } from '../../../common/helpers/environment.helpers';
+import {
+  APP_ENVIRONMENTS,
+  DEFAULT_ADULT_AND_TERMS_VERSION,
+  DEFAULT_DATA_PROCESSING_VERSION,
+  getConsentConfigError,
+} from '../../../modules/api/modules/legal/consents.constants';
 import { mailEnvValidation } from '../../../modules/api/modules/mail/mail.config';
 import { AppConfigService } from './config.service';
 import appRegister from './register';
@@ -37,6 +43,19 @@ const envFilePath: string = getEnvironmentPath();
           }),
         // Aceptaciones del registro (docs/LEGAL.md): encendidas por defecto; false las vuelve opcionales
         CONSENTS_REQUIRED: Joi.boolean().default(true),
+        // Versiones vigentes de los textos del registro (máx. 20: columna consents.version)
+        CONSENT_DATA_PROCESSING_VERSION: Joi.string()
+          .trim()
+          .min(1)
+          .max(20)
+          .default(DEFAULT_DATA_PROCESSING_VERSION),
+        CONSENT_ADULT_TERMS_VERSION: Joi.string()
+          .trim()
+          .min(1)
+          .max(20)
+          .default(DEFAULT_ADULT_AND_TERMS_VERSION),
+        // Entorno que se graba en `consents`. Si falta: production con NODE_ENV=production, dev en otro caso
+        APP_ENVIRONMENT: Joi.string().valid(...APP_ENVIRONMENTS),
         // Obligatoria solo en producción (lista blanca CORS); en local/development se permite cualquier origen
         FRONTEND_URL: Joi.string().when('NODE_ENV', {
           is: 'production',
@@ -44,6 +63,10 @@ const envFilePath: string = getEnvironmentPath();
           otherwise: Joi.optional().allow(''),
         }),
         ...mailEnvValidation,
+      }).custom((env, helpers) => {
+        // En producción no se arranca con versiones de consentimiento de borrador
+        const error = getConsentConfigError(env);
+        return error ? helpers.message({ custom: error }) : env;
       }),
     }),
   ],

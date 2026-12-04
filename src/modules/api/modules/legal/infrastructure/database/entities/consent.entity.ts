@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
-import type { ConsentMoment, ConsentType } from '../../../consents.constants';
+import type { AppEnvironment, ConsentMoment, ConsentType } from '../../../consents.constants';
 import type { Consent } from '../../../domain/consent';
 
 /**
@@ -32,6 +32,9 @@ export class ConsentEntity implements Consent {
 
   @Column({ name: 'user_agent', type: 'varchar', length: 255, nullable: true })
   userAgent: string | null;
+
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  environment: AppEnvironment | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
