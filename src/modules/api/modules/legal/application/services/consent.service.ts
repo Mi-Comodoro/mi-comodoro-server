@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -55,6 +56,7 @@ export class ConsentService {
     userId: string,
     acceptedVersion: string | null | undefined,
     context: ConsentContext = {},
+    manager?: EntityManager,
   ) {
     const { policyVersion } = getLegalConfig();
     if (acceptedVersion?.trim() !== policyVersion) return null;
@@ -62,13 +64,16 @@ export class ConsentService {
     const current = await this.consentRepository.findLatest(userId, CONSENT_TYPE_POLICY);
     if (current?.version === policyVersion) return current;
 
-    const saved = await this.consentRepository.save({
-      userId,
-      consentType: CONSENT_TYPE_POLICY,
-      version: policyVersion,
-      ip: clip(context.ip, 64),
-      userAgent: clip(context.userAgent, 255),
-    });
+    const saved = await this.consentRepository.save(
+      {
+        userId,
+        consentType: CONSENT_TYPE_POLICY,
+        version: policyVersion,
+        ip: clip(context.ip, 64),
+        userAgent: clip(context.userAgent, 255),
+      },
+      manager,
+    );
     this.logger.info(this.context, `Consentimiento v${policyVersion} registrado para ${userId}`);
     return saved;
   }

@@ -2,12 +2,14 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
 
 import { AccountType } from '@/common/enums/account-type.enum';
 import { JwtProvider } from '@/core/config/security/jwt/jwt.provider';
@@ -79,6 +81,22 @@ const mockBetaAccess = {
   markRegistered: jest.fn().mockResolvedValue(undefined),
 };
 
+// La transacción real revierte al fallar: aquí se simula con un almacén que se descarta si el trabajo lanza
+const txManager = { tx: true };
+const committed = { users: [] as unknown[], profiles: [] as unknown[] };
+const mockDataSource = {
+  transaction: jest.fn(async (work: (manager: unknown) => Promise<unknown>) => {
+    const before = { users: [...committed.users], profiles: [...committed.profiles] };
+    try {
+      return await work(txManager);
+    } catch (error) {
+      committed.users = before.users;
+      committed.profiles = before.profiles;
+      throw error;
+    }
+  }),
+};
+
 const makeUser = (overrides = {}) => ({
   id: 'user-1',
   email: 'user@test.com',
@@ -109,11 +127,22 @@ describe('AuthService', () => {
         { provide: ConsentService, useValue: mockConsentService },
         { provide: SignupConsentsService, useValue: mockSignupConsents },
         { provide: BetaAccessService, useValue: mockBetaAccess },
+        { provide: DataSource, useValue: mockDataSource },
       ],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
     jest.clearAllMocks();
+    committed.users = [];
+    committed.profiles = [];
+    mockUserRepo.save.mockImplementation(async (user: unknown) => {
+      committed.users.push(user);
+      return { id: 'new-user-id', ...(user as object) };
+    });
+    mockProfileRepo.save.mockImplementation(async (profile: unknown) => {
+      committed.profiles.push(profile);
+      return { id: 'p-1', accountType: AccountType.TRIAL, ...(profile as object) };
+    });
     mockJwtProvider.generateToken.mockReturnValue('signed-jwt-token');
     mockJwtService.decode.mockReturnValue({ exp: 9999999999 });
     mockRefreshTokenRepo.save.mockResolvedValue({ id: 'rt-1' });
@@ -166,10 +195,33 @@ describe('AuthService', () => {
         await service.loginWithGoogle(data, 'Mozilla/5.0', { ip: '203.0.113.9' });
 
         expect(mockSignupConsents.assertAccepted).toHaveBeenCalledWith(data);
-        expect(mockSignupConsents.record).toHaveBeenCalledWith('g-1', 'signup_google', {
-          ip: '203.0.113.9',
-          userAgent: 'Mozilla/5.0',
-        });
+        expect(mockSignupConsents.record).toHaveBeenCalledWith(
+          'g-1',
+          'signup_google',
+          { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' },
+          txManager,
+        );
+      });
+
+      it('si falla el guardado de las aceptaciones no queda cuenta y responde 500 claro', async () => {
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(true);
+        await verified();
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockSignupConsents.record.mockRejectedValueOnce(new Error('relation "consents" missing'));
+
+        await expect(
+          service.loginWithGoogle({
+            idToken: 't',
+            name: 'Ana',
+            acceptedDataProcessing: true,
+            dataProcessingVersion: '2.0',
+            acceptedAdultAndTerms: true,
+            adultAndTermsVersion: '1.0',
+          }),
+        ).rejects.toThrow(InternalServerErrorException);
+        expect(committed.users).toHaveLength(0);
+        expect(committed.profiles).toHaveLength(0);
+        expect(mockRefreshTokenRepo.save).not.toHaveBeenCalled();
       });
 
       it('no crea la cuenta si falta alguna aceptación', async () => {
@@ -278,10 +330,12 @@ describe('AuthService', () => {
         });
 
         expect(mockConsentService.assertAcceptedForRegistration).toHaveBeenCalledWith('2.0');
-        expect(mockConsentService.recordAcceptance).toHaveBeenCalledWith('new-user-id', '2.0', {
-          ip: '203.0.113.9',
-          userAgent: 'Mozilla/5.0',
-        });
+        expect(mockConsentService.recordAcceptance).toHaveBeenCalledWith(
+          'new-user-id',
+          '2.0',
+          { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' },
+          txManager,
+        );
       });
     });
 
@@ -327,10 +381,59 @@ describe('AuthService', () => {
         expect(mockSignupConsents.assertAccepted).toHaveBeenCalledWith(
           expect.objectContaining(accepted),
         );
-        expect(mockSignupConsents.record).toHaveBeenCalledWith('new-user-id', 'signup_email', {
-          ip: '203.0.113.9',
-          userAgent: 'Mozilla/5.0',
-        });
+        expect(mockSignupConsents.record).toHaveBeenCalledWith(
+          'new-user-id',
+          'signup_email',
+          { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' },
+          txManager,
+        );
+      });
+
+      it('usa la misma transacción para cuenta, perfil y aceptaciones', async () => {
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(true);
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+
+        await service.signup({ ...signupData, ...accepted });
+
+        expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+        expect(mockUserRepo.save).toHaveBeenCalledWith(expect.anything(), txManager);
+        expect(mockProfileRepo.save).toHaveBeenCalledWith(expect.anything(), txManager);
+        expect(committed.users).toHaveLength(1);
+      });
+
+      it('si falla el guardado de las aceptaciones no queda cuenta y responde 500 claro', async () => {
+        mockSignupConsents.assertAccepted.mockReturnValueOnce(true);
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockSignupConsents.record.mockRejectedValueOnce(
+          new Error('relation "consents" does not exist'),
+        );
+
+        const failure = service.signup({ ...signupData, ...accepted });
+
+        await expect(failure).rejects.toThrow(InternalServerErrorException);
+        await expect(failure).rejects.toThrow('No pudimos completar tu registro');
+        await expect(failure).rejects.not.toThrow(/consents/);
+        expect(committed.users).toHaveLength(0);
+        expect(committed.profiles).toHaveLength(0);
+        expect(mockRefreshTokenRepo.save).not.toHaveBeenCalled();
+        expect(mockBetaAccess.markRegistered).not.toHaveBeenCalled();
+        const logged = mockLogger.error.mock.calls.map((call) => call.join(' ')).join(' ');
+        expect(logged).not.toContain('relation');
+      });
+
+      it('si falla la evidencia de la política tampoco queda cuenta', async () => {
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockConsentService.recordAcceptance.mockRejectedValueOnce(new Error('db down'));
+
+        await expect(service.signup(signupData)).rejects.toThrow(InternalServerErrorException);
+        expect(committed.users).toHaveLength(0);
+      });
+
+      it('una excepción HTTP dentro de la transacción se deja pasar tal cual', async () => {
+        mockUserRepo.findByEmail.mockResolvedValue(null);
+        mockUserRepo.save.mockRejectedValueOnce(new ConflictException('handle'));
+
+        await expect(service.signup(signupData)).rejects.toThrow(ConflictException);
       });
     });
 

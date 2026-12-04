@@ -87,13 +87,16 @@ describe('ConsentService', () => {
     it('graba usuario, versión, IP y dispositivo', async () => {
       await service.recordAcceptance('user-1', '2.0', { ip: '203.0.113.9', userAgent: 'UA' });
 
-      expect(mockRepo.save).toHaveBeenCalledWith({
-        userId: 'user-1',
-        consentType: 'privacy_policy',
-        version: '2.0',
-        ip: '203.0.113.9',
-        userAgent: 'UA',
-      });
+      expect(mockRepo.save).toHaveBeenCalledWith(
+        {
+          userId: 'user-1',
+          consentType: 'privacy_policy',
+          version: '2.0',
+          ip: '203.0.113.9',
+          userAgent: 'UA',
+        },
+        undefined,
+      );
     });
 
     it('no graba nada si la versión no es la vigente o no llega', async () => {

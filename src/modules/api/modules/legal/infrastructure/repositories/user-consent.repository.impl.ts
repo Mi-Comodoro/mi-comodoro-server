@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 
 import { UserConsentRepository } from '../../domain/repositories/user-consent.repository';
 import { UserConsent } from '../../domain/user-consent';
@@ -24,10 +24,14 @@ export class UserConsentRepositoryImpl implements UserConsentRepository {
     private readonly repository: Repository<UserConsentEntity>,
   ) {}
 
-  async save(data: Omit<UserConsent, 'id' | 'acceptedAt' | 'revokedAt'>): Promise<UserConsent> {
-    const saved = await this.repository.save(this.repository.create(data));
+  async save(
+    data: Omit<UserConsent, 'id' | 'acceptedAt' | 'revokedAt'>,
+    manager?: EntityManager,
+  ): Promise<UserConsent> {
+    const repository = manager ? manager.getRepository(UserConsentEntity) : this.repository;
+    const saved = await repository.save(repository.create(data));
     // El valor por defecto de accepted_at lo pone la base de datos: se vuelve a leer la fila
-    const entity = await this.repository.findOneByOrFail({ id: saved.id });
+    const entity = await repository.findOneByOrFail({ id: saved.id });
     return toDomain(entity);
   }
 
