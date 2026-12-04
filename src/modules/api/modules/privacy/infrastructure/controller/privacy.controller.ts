@@ -12,6 +12,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
+import { AllowPendingDeletion } from '@/common/decorators/allow-pending-deletion.decorator';
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
 import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
@@ -41,6 +42,7 @@ export class PrivacyController {
   }
 
   @Get('/deletion')
+  @AllowPendingDeletion()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Estado de la solicitud de eliminación de cuenta' })
   async getDeletion(@CurrentUser() user: JwtPayload) {
@@ -52,7 +54,7 @@ export class PrivacyController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary:
-      'Derecho de supresión: solicitar la eliminación. Los datos viven hasta 90 días antes del borrado permanente',
+      'Derecho de supresión: solicitar la eliminación. La cuenta queda desactivada y se borra de forma permanente en un máximo de 30 días',
   })
   @ApiErrorResponse(HttpStatus.BAD_REQUEST, 'La frase de confirmación no coincide')
   @ApiErrorResponse(HttpStatus.CONFLICT, 'Organiza un grupo con otras personas')
@@ -61,8 +63,11 @@ export class PrivacyController {
   }
 
   @Delete('/deletion')
+  @AllowPendingDeletion()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancelar la solicitud de eliminación (antes del borrado permanente)' })
+  @ApiOperation({
+    summary: 'Cancelar la eliminación y reactivar la cuenta (antes del borrado permanente)',
+  })
   async cancelDeletion(@CurrentUser() user: JwtPayload) {
     return await this.deletionService.cancelDeletion(user.userId);
   }

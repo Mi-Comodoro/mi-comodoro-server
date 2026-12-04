@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 
+import { AccountDisabledException } from '@/common/exceptions/account-disabled.exception';
+
 import { GlobalHttpExceptionFilter } from '../http.exception.filter';
 
 const mockLogger = {
@@ -80,6 +82,19 @@ describe('GlobalHttpExceptionFilter', () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 401, error: 'Unauthorized' }),
     );
+  });
+
+  it('responde 403 con el código estable AccountDisabled y la fecha límite', () => {
+    const scheduled = new Date('2027-01-05T12:00:00.000Z');
+    const res = callFilter(new AccountDisabledException(scheduled, 'Tu cuenta está desactivada'));
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      success: false,
+      message: 'Tu cuenta está desactivada',
+      error: 'AccountDisabled',
+      statusCode: 403,
+      deletionScheduledAt: scheduled,
+    });
   });
 
   it('handles ForbiddenException with status 403', () => {

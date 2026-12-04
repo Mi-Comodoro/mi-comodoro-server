@@ -13,6 +13,7 @@ import { HealthScoreDebtInputs20260610000011 } from './migrations/20260610000011
 import { BudgetSavingsPause20260610000012 } from './migrations/20260610000012-BudgetSavingsPause';
 import { SystemConfigTypesAndHistory20260610000013 } from './migrations/20260610000013-SystemConfigTypesAndHistory';
 import { AddBetaInviteEmailStatus20260610000014 } from './migrations/20260610000014-AddBetaInviteEmailStatus';
+import { ShortenPendingAccountDeletions20260610000015 } from './migrations/20260610000015-ShortenPendingAccountDeletions';
 
 /**
  * Migraciones que la aplicación aplica al arrancar (cuando migrationsRun está activo).
@@ -35,4 +36,5 @@ export const MIGRATIONS = [
   BudgetSavingsPause20260610000012,
   SystemConfigTypesAndHistory20260610000013,
   AddBetaInviteEmailStatus20260610000014,
+  ShortenPendingAccountDeletions20260610000015,
 ];

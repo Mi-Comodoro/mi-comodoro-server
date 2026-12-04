@@ -311,6 +311,32 @@ describe('AuthService', () => {
       }
     });
 
+    it('una cuenta con la eliminación pendiente SÍ inicia sesión y la respuesta lo avisa', async () => {
+      const scheduled = new Date('2027-01-05T12:00:00.000Z');
+      mockUserRepo.findByEmail.mockResolvedValue(
+        makeUser({ deletionRequestedAt: new Date(), deletionScheduledAt: scheduled }),
+      );
+      const { verify } = await import('argon2');
+      (verify as jest.Mock).mockResolvedValue(true);
+
+      const result = await service.signin({ email: 'user@test.com', password: 'correct' });
+
+      expect(result.token).toBe('signed-jwt-token');
+      expect(result.accountStatus).toBe('DELETION_PENDING');
+      expect(result.deletionScheduledAt).toEqual(scheduled);
+    });
+
+    it('una cuenta normal responde accountStatus ACTIVE sin fecha', async () => {
+      mockUserRepo.findByEmail.mockResolvedValue(makeUser());
+      const { verify } = await import('argon2');
+      (verify as jest.Mock).mockResolvedValue(true);
+
+      const result = await service.signin({ email: 'user@test.com', password: 'correct' });
+
+      expect(result.accountStatus).toBe('ACTIVE');
+      expect(result.deletionScheduledAt).toBeNull();
+    });
+
     it('returns token pair on valid credentials', async () => {
       mockUserRepo.findByEmail.mockResolvedValue(makeUser());
       const { verify } = await import('argon2');

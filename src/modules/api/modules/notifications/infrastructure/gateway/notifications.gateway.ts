@@ -61,7 +61,12 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
 
       // Misma regla que JwtStrategy: el usuario debe existir y el token seguir vigente
       const user = await this.userRepository.findAuthById(payload.userId);
-      if (!user || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+      // Cuenta desactivada (eliminación pendiente): no recibe notificaciones
+      if (
+        !user ||
+        user.deletionRequestedAt ||
+        (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)
+      ) {
         this.logger.warn(`Conexión rechazada (token invalidado) socket=${client.id}`);
         client.disconnect();
         return;

@@ -42,6 +42,8 @@ export class UserRepositoryImpl implements UserRepository {
       .createQueryBuilder('u')
       .select('DISTINCT u.timezone', 'timezone')
       .where('u.nulled_at IS NULL')
+      // Cuenta desactivada (eliminación pendiente): no recibe cierres ni presupuestos nuevos
+      .andWhere('u.deletion_requested_at IS NULL')
       .getRawMany<{ timezone: string | null }>();
     return rows.map((r) => r.timezone ?? 'America/Bogota');
   }
@@ -49,7 +51,7 @@ export class UserRepositoryImpl implements UserRepository {
   async findIdsByTimezone(timezone: string): Promise<string[]> {
     const rows = await this.userRepository.find({
       select: { id: true },
-      where: { timezone, nulledAt: IsNull() },
+      where: { timezone, nulledAt: IsNull(), deletionRequestedAt: IsNull() },
     });
     return rows.map((r) => r.id);
   }

@@ -30,6 +30,7 @@ import { isAccountBlocked } from '../../users/domain/account-status';
 import { User } from '../../users/domain/user.entity';
 import { UserRepository } from '../../users/domain/user.repository';
 import { UserRole } from '../../users/domain/user-role.enum';
+import { accountStatusFields } from '../../users/infrastructure/mapper/users.mapper';
 import type { RefreshTokenRepository } from '../domain/refresh-token.repository';
 import { CreateUserProfile, LoginUserProfile } from './interface';
 
@@ -194,7 +195,11 @@ export class AuthService {
       tokenVersion: user.tokenVersion ?? 0,
     };
 
-    return this.generateTokenPair(payload, user.userProfile?.accountType, userAgent);
+    // Con la eliminación pendiente SÍ inicia sesión (para poder cancelarla): la respuesta lo avisa
+    return {
+      ...(await this.generateTokenPair(payload, user.userProfile?.accountType, userAgent)),
+      ...accountStatusFields(user),
+    };
   }
 
   async loginWithGoogle(
@@ -210,6 +215,8 @@ export class AuthService {
       accountType: string;
       onboarding: string;
       expiresAt?: number;
+      accountStatus?: 'ACTIVE' | 'DELETION_PENDING';
+      deletionScheduledAt?: Date | null;
     } = {
       token: '',
       refreshToken: '',
@@ -290,6 +297,7 @@ export class AuthService {
       };
       response.accountType = user.userProfile?.accountType as string;
       response.onboarding = user.onboarding as string;
+      Object.assign(response, accountStatusFields(user));
     }
 
     const { token, refreshToken, expiresAt } = await this.generateTokenPair(
@@ -334,7 +342,10 @@ export class AuthService {
       tokenVersion: user.tokenVersion ?? 0,
     };
 
-    return this.generateTokenPair(payload, user.userProfile?.accountType, userAgent);
+    return {
+      ...(await this.generateTokenPair(payload, user.userProfile?.accountType, userAgent)),
+      ...accountStatusFields(user),
+    };
   }
 
   /** Emite un token de vida corta para conectar el WebSocket sin exponer el access token. */

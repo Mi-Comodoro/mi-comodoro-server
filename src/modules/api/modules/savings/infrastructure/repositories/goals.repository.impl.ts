@@ -84,6 +84,8 @@ export class GoalsRepositoryImpl implements GoalsRepository {
         isActive: true,
         nulledAt: IsNull(),
         account: { interestRate: MoreThan(0) },
+        // Cuenta desactivada (eliminación pendiente): no se le registran intereses
+        user: { deletionRequestedAt: IsNull() },
       },
       relations: { account: true },
     });

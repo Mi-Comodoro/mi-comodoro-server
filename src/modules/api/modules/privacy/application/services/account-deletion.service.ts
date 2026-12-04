@@ -48,7 +48,9 @@ const toStatus = (row?: DeletionRow | null, now = new Date()): DeletionStatus =>
  * Derecho de supresión (Ley 1581 de 2012).
  *
  * 1. La persona lo solicita escribiendo una frase de confirmación: la cuenta queda programada para
- *    borrarse en 90 días, se cierran sus sesiones y puede cancelar iniciando sesión de nuevo.
+ *    borrarse en un máximo de 30 días y queda DESACTIVADA: se cierran sus sesiones, ninguna ruta
+ *    (salvo ver el estado, cancelar y cerrar sesión) la atiende y no se le generan datos nuevos.
+ *    La persona puede iniciar sesión solo para cancelar y reactivarla.
  * 2. Pasado el plazo, una tarea diaria borra la cuenta de forma permanente.
  *
  * El esquema tiene pocas llaves foráneas hacia usuarios: 11 tablas guardan el identificador sin
