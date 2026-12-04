@@ -18,7 +18,12 @@ import { LoggerProviderService } from '@/core/providers';
 
 import { AdminUsersService } from '../../application/admin-users.service';
 import { AuditedByService, AuditRead } from '../decorators/audit.decorator';
-import { AdminStatsDto, PaginationDto, UpdateUserAdminDto } from '../dto/admin.dto';
+import {
+  AdminStatsDto,
+  AdminUserDetailDto,
+  PaginationDto,
+  UpdateUserAdminDto,
+} from '../dto/admin.dto';
 
 @ApiTags('admin')
 @ApiBearerAuth('bearerAuth')
@@ -56,7 +61,7 @@ export class AdminUsersController {
   @AuditRead()
   @ApiOperation({ summary: 'Obtener detalle de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
-  @ApiOkResponse({ description: 'Detalle del usuario' })
+  @ApiOkResponse({ description: 'Detalle del usuario', type: AdminUserDetailDto })
   @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
   @ApiForbiddenResponse({ description: 'Requiere rol admin' })
   async findById(@Param('id') id: string) {
@@ -68,7 +73,7 @@ export class AdminUsersController {
   @AuditedByService()
   @ApiOperation({ summary: 'Editar role o isActive de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
-  @ApiOkResponse({ description: 'Usuario actualizado' })
+  @ApiOkResponse({ description: 'Usuario actualizado', type: AdminUserDetailDto })
   @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
   @ApiForbiddenResponse({ description: 'Requiere rol admin' })
   async update(

@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { getMetadataArgsStorage } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -86,16 +87,39 @@ describe('UserRepositoryImpl', () => {
   });
 
   describe('findByEmail', () => {
-    it('returns user with profile when found', async () => {
-      mockRepo.findOne.mockResolvedValue(makeUserEntity());
+    const qb = {
+      addSelect: jest.fn().mockReturnThis(),
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      getOne: jest.fn(),
+    };
+    beforeEach(() => {
+      Object.assign(mockRepo, { createQueryBuilder: jest.fn().mockReturnValue(qb) });
+      qb.addSelect.mockReturnThis();
+      qb.leftJoinAndSelect.mockReturnThis();
+      qb.where.mockReturnThis();
+    });
+
+    it('pide el hash de la contraseña de forma explícita (el login lo necesita)', async () => {
+      qb.getOne.mockResolvedValue(makeUserEntity());
       const result = await repository.findByEmail('juan@example.com');
-      expect(result).toMatchObject({ email: 'juan@example.com' });
+      expect(qb.addSelect).toHaveBeenCalledWith('user.password');
+      expect(result).toMatchObject({ email: 'juan@example.com', password: 'hashed-pw' });
     });
 
     it('returns null when not found', async () => {
-      mockRepo.findOne.mockResolvedValue(null);
+      qb.getOne.mockResolvedValue(null);
       const result = await repository.findByEmail('unknown@example.com');
       expect(result).toBeNull();
+    });
+  });
+
+  describe('columna password', () => {
+    it('no se selecciona por defecto', () => {
+      const column = getMetadataArgsStorage().columns.find(
+        (c) => c.target === UserEntity && c.propertyName === 'password',
+      );
+      expect(column?.options.select).toBe(false);
     });
   });
 
@@ -174,14 +198,46 @@ describe('UserRepositoryImpl', () => {
   });
 
   describe('searchByHandle', () => {
-    it('returns filtered users excluding given userId', async () => {
-      mockRepo.find.mockResolvedValue([
-        makeUserEntity({ id: 'user-2', handle: 'juangarcia' }),
-        makeUserEntity({ id: 'user-1', handle: 'juangarcia' }),
-      ]);
+    const row = (overrides = {}) =>
+      makeUserEntity({
+        id: 'user-2',
+        userProfile: { displayName: 'Juan García', photo: 'https://x/p.png', phone: '+57300' },
+        ...overrides,
+      });
+
+    it('devuelve solo id, handle, displayName y photo', async () => {
+      mockRepo.find.mockResolvedValue([row()]);
       const result = await repository.searchByHandle('juan', 'user-1');
-      expect(result).toHaveLength(1);
-      expect(result[0]).not.toHaveProperty('password');
+      expect(result).toEqual([
+        {
+          id: 'user-2',
+          handle: 'juangarcia',
+          displayName: 'Juan García',
+          photo: 'https://x/p.png',
+        },
+      ]);
+    });
+
+    it('omite photo si no hay y usa el handle si no hay displayName', async () => {
+      mockRepo.find.mockResolvedValue([row({ userProfile: {} })]);
+      const [r] = await repository.searchByHandle('juan', 'user-1');
+      expect(r).toEqual({ id: 'user-2', handle: 'juangarcia', displayName: 'juangarcia' });
+    });
+
+    it('filtra eliminadas, desactivadas, al propio usuario y limita a 20', async () => {
+      mockRepo.find.mockResolvedValue([]);
+      await repository.searchByHandle('ju_an%', 'user-1');
+      const args = mockRepo.find.mock.calls[0][0];
+      expect(args.take).toBe(20);
+      expect(args.where.nulledAt).toBeDefined();
+      expect(args.where.userProfile).toEqual({ isActive: true });
+      expect(args.where.id.value).toBe('user-1');
+      expect(args.where.handle.value).toBe('%ju\\_an\\%%');
+      expect(args.select).toEqual({
+        id: true,
+        handle: true,
+        userProfile: { displayName: true, photo: true },
+      });
     });
   });
 

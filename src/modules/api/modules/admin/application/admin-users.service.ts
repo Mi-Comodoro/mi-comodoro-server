@@ -13,6 +13,7 @@ import { UserEntity } from '@/modules/api/modules/users/infrastructure/database/
 
 import type {
   AdminStatsDto,
+  AdminUserDetailDto,
   PaginationDto,
   UpdateUserAdminDto,
 } from '../infrastructure/dto/admin.dto';
@@ -70,14 +71,31 @@ export class AdminUsersService {
     };
   }
 
-  async findById(id: string) {
+  async findById(id: string): Promise<AdminUserDetailDto> {
     this.logger.info(this.context, `Getting user ${id}`);
     const user = await this.userRepo.findOne({
       where: { id, nulledAt: IsNull() },
       relations: { userProfile: true },
     });
     if (!user) throw new NotFoundException('Usuario no encontrado');
-    return user;
+    return this.toDetail(user);
+  }
+
+  /** Lista explícita de campos: lo que no se nombra aquí nunca sale en la respuesta */
+  private toDetail(user: UserEntity): AdminUserDetailDto {
+    const profile = user.userProfile;
+    return {
+      id: user.id,
+      email: user.email,
+      displayName: profile?.displayName ?? profile?.name ?? '',
+      name: profile?.name ?? '',
+      role: user.role,
+      accountType: profile?.accountType,
+      isActive: profile?.isActive ?? false,
+      country: profile?.country ?? null,
+      phone: profile?.phone ?? null,
+      createdAt: user.createdAt,
+    };
   }
 
   async update(
@@ -148,7 +166,7 @@ export class AdminUsersService {
       action: 'USER_DELETED',
       targetId: id,
       targetType: 'user',
-      before: { email: user.email, role: user.role },
+      before: { role: user.role },
       after: { nulledAt: new Date().toISOString() },
       ip: ip ?? null,
     });
