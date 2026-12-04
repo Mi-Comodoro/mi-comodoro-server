@@ -49,6 +49,7 @@ describe('AppConfigModule (variables de entorno)', () => {
 
   it('arranca sin las variables con defecto y las registra para el aviso', async () => {
     process.env.NODE_ENV = 'development';
+    process.env.APP_PORT = '9000';
     await expect(loadModule()).resolves.toBeDefined();
     expect(process.env.APP_NAME).toBe('mi-comodoro-server');
     expect(process.env.JWT_EXPIRES_IN).toBe('15m');
@@ -79,9 +80,15 @@ describe('AppConfigModule (variables de entorno)', () => {
     expect(usedDefaults()).toEqual([]);
   });
 
+  it('sin APP_PORT no arranca (obligatoria, sin defecto)', async () => {
+    process.env.NODE_ENV = 'development';
+    await expect(loadModule()).rejects.toThrow(/APP_PORT/);
+  });
+
   it('producción sin FRONTEND_URL falla con un mensaje claro', async () => {
     Object.assign(process.env, {
       NODE_ENV: 'production',
+      APP_PORT: '9000',
       APP_ENVIRONMENT: 'production',
       CONSENT_DATA_PROCESSING_VERSION: '2.0',
       CONSENT_ADULT_TERMS_VERSION: '1.0',
@@ -91,6 +98,7 @@ describe('AppConfigModule (variables de entorno)', () => {
 
   it('un JWT_EXPIRES_IN con formato inválido impide arrancar', async () => {
     process.env.NODE_ENV = 'development';
+    process.env.APP_PORT = '9000';
     process.env.JWT_EXPIRES_IN = 'siempre';
     await expect(loadModule()).rejects.toThrow(/JWT_EXPIRES_IN debe ser una duración válida/);
   });
