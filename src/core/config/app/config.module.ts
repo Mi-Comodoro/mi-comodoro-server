@@ -35,6 +35,8 @@ const envFilePath: string = getEnvironmentPath();
               'ACCOUNT_DELETION_RETENTION_DAYS debe ser un número de días entre 1 y 30',
             'number.integer': 'ACCOUNT_DELETION_RETENTION_DAYS debe ser un número entero de días',
           }),
+        // Aceptaciones del registro (docs/LEGAL.md): encendidas por defecto; false las vuelve opcionales
+        CONSENTS_REQUIRED: Joi.boolean().default(true),
         // Obligatoria solo en producción (lista blanca CORS); en local/development se permite cualquier origen
         FRONTEND_URL: Joi.string().when('NODE_ENV', {
           is: 'production',

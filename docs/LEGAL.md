@@ -67,3 +67,22 @@ usuario. Las filas nunca se editan.
 
 **`consents` no tiene llave foránea a `users` y el borrado de cuenta NO la toca**: qué evidencia se conserva tras
 eliminar la cuenta lo decide el abogado. No agregarla a `AccountDeletionService.purgeUser` sin esa decisión.
+
+### Interruptor `CONSENTS_REQUIRED` (aceptaciones del registro)
+
+| Valor | Efecto |
+|---|---|
+| falta, vacío o cualquiera distinto de `false` | **Encendido** (es el valor por defecto: producción nunca queda sin exigirlas). Los cuatro campos son obligatorios |
+| `false` | Los cuatro campos son **opcionales**. Si no llega ninguno el registro pasa y no se guarda nada. Si llega alguno se valida TODO igual que encendido (los dos `true` y las dos versiones vigentes; si no, 400) y se guardan las dos filas en `consents` |
+
+Con el interruptor apagado los campos siguen declarados en los DTO (por `forbidNonWhitelisted`) y `acceptedAt`
+sigue prohibido. Se valida con Joi (boolean) al arrancar. Sirve solo para el orden de despliegue servidor →
+dashboard: apagarlo mientras el dashboard no envía las casillas y volver a encenderlo (o quitar la variable) al
+desplegarlo.
+
+**Dónde se cambia en app-dev (según el repo):** el servidor lee el `.env` de su carpeta de despliegue,
+`/var/www/intranet/mi-comodoro-server/.env` (`deploy-develop.yaml` lo copia a la carpeta de trabajo para migrar
+y la app lo carga desde `process.cwd()`); `ecosystem.config.js` solo fija `NODE_ENV`. No hay variables ni
+secretos de GitHub involucrados. Para cambiarla hay que editar ese archivo en el servidor y reiniciar PM2
+(`pm2 restart mi-comodoro-server --update-env`, o un nuevo despliegue, que hace `pm2 delete` + `pm2 start`). El
+repo no permite saber quién tiene acceso al servidor ni si hay otra forma de editarlo.

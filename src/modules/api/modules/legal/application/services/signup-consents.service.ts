@@ -8,6 +8,7 @@ import {
   CONSENT_TYPE_DATA_PROCESSING,
   ConsentMoment,
   CURRENT_CONSENT_VERSIONS,
+  isConsentsRequired,
 } from '../../consents.constants';
 import type { Consent, SignupConsentInput } from '../../domain/consent';
 import {
@@ -19,6 +20,8 @@ import type { ConsentContext } from '../../domain/user-consent';
 
 const clip = (value: string | null | undefined, max: number): string | null =>
   value ? value.slice(0, max) : null;
+
+const clean = (value: unknown): unknown => (typeof value === 'string' ? value.trim() : value);
 
 @Injectable()
 export class SignupConsentsService {
@@ -32,8 +35,13 @@ export class SignupConsentsService {
   /**
    * Se llama ANTES de crear la cuenta. Rechaza con 400 si alguna casilla falta o no es `true`, o si la
    * versión que vio la persona no es la vigente en el servidor.
+   *
+   * Con CONSENTS_REQUIRED apagado los campos son opcionales: si no llega ninguno devuelve `false` (el
+   * registro sigue y no se guarda nada); si llega alguno se valida TODO igual que encendido. Devuelve
+   * `true` cuando hay aceptaciones válidas que guardar.
    */
-  assertAccepted(input: SignupConsentInput): void {
+  assertAccepted(input: SignupConsentInput): boolean {
+    if (!isConsentsRequired() && !this.hasAnyField(input)) return false;
     const missing: string[] = [];
     if (input.acceptedDataProcessing !== true)
       missing.push(CONSENT_MESSAGES.dataProcessingRequired);
@@ -42,16 +50,26 @@ export class SignupConsentsService {
 
     const outdated: string[] = [];
     if (
-      input.dataProcessingVersion?.trim() !== CURRENT_CONSENT_VERSIONS[CONSENT_TYPE_DATA_PROCESSING]
+      clean(input.dataProcessingVersion) !== CURRENT_CONSENT_VERSIONS[CONSENT_TYPE_DATA_PROCESSING]
     ) {
       outdated.push(CONSENT_MESSAGES.dataProcessingOutdated);
     }
     if (
-      input.adultAndTermsVersion?.trim() !== CURRENT_CONSENT_VERSIONS[CONSENT_TYPE_ADULT_AND_TERMS]
+      clean(input.adultAndTermsVersion) !== CURRENT_CONSENT_VERSIONS[CONSENT_TYPE_ADULT_AND_TERMS]
     ) {
       outdated.push(CONSENT_MESSAGES.adultAndTermsOutdated);
     }
     if (outdated.length) throw new ConsentVersionOutdatedException(outdated.join(' '));
+    return true;
+  }
+
+  private hasAnyField(input: SignupConsentInput): boolean {
+    return [
+      input.acceptedDataProcessing,
+      input.dataProcessingVersion,
+      input.acceptedAdultAndTerms,
+      input.adultAndTermsVersion,
+    ].some((value) => value !== undefined && value !== null);
   }
 
   /**
