@@ -17,6 +17,8 @@
     "test:cov": "jest --coverage",
     "test:ci": "jest --ci --bail --forceExit --coverage",
     "seed:categories": "ts-node -r tsconfig-paths/register src/scripts/seed-categories.ts",
+    "purge:accounts": "ts-node -r tsconfig-paths/register src/scripts/purge-due-accounts.ts",
+    "purge:accounts:prod": "node dist/src/scripts/purge-due-accounts.js",
     "migration:generate": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:generate -d src/core/config/database/typeorm.config.ts",
     "migration:run": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:run -d src/core/config/database/typeorm.config.ts",
     "migration:revert": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:revert -d src/core/config/database/typeorm.config.ts"

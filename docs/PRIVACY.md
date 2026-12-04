@@ -69,8 +69,9 @@ la fila de `users` **no basta**. El orden, comprobado contra la base real (102 c
   Conservar los datos hasta 30 días tras la solicitud es una decisión de producto (permite arrepentirse) que **debe validar el
   abogado**; si no la acepta, basta bajar `ACCOUNT_DELETION_RETENTION_DAYS` (por ejemplo, a 15) o borrar de inmediato.
 - **Evidencia de consentimiento:** se borra con la cuenta (`ON DELETE CASCADE`). El abogado decide si conservar un registro mínimo.
-- **Respaldos:** los datos eliminados permanecen en los respaldos hasta que se sobrescriben (14 días locales; definir el plazo
-  de la copia externa) y no se restauran salvo por un desastre. Debe constar en la política.
+- **Respaldos:** los datos eliminados dejan de existir en las copias, a más tardar, 14 días después del borrado (14 días
+  locales y 14 días en la copia externa cifrada; ver `docs/BACKUPS.md`). No se restauran salvo por un desastre y, si ocurre,
+  se vuelve a ejecutar el borrado de las cuentas vencidas antes de reabrir el servicio. Debe constar en la política.
 - **`audit_logs`** conserva la IP y el administrador que actuó (seguridad); su plazo está por definir.
 
 ## Límites conocidos
