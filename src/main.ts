@@ -7,6 +7,7 @@ import { setupGlobalFilters } from './core/bootstrap/setup-filters';
 import { setupGlobalInterceptors } from './core/bootstrap/setup-interceptors';
 import { setupGlobalPipes } from './core/bootstrap/setup-pipes';
 import { setupSwagger } from './core/bootstrap/setup-swagger';
+import { buildEnvDefaultsNotice } from './core/config/env-defaults';
 import { AppConfigService, SwaggerConfigService } from './core/config/index';
 import { AppModule } from './modules/app.module';
 
@@ -18,6 +19,10 @@ async function bootstrap() {
       logLevels: ['log', 'error', 'warn', 'debug', 'verbose'],
     }),
   });
+
+  // Aviso visible (una sola vez, sin valores) de las variables que usan su defecto
+  const defaultsNotice = buildEnvDefaultsNotice();
+  if (defaultsNotice) Logger.warn(defaultsNotice, 'Main');
 
   // 1. Settings base
   setupApp(app);

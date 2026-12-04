@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import * as Joi from 'joi';
 
-import { DEFAULT_PORT } from '../../../common/constants';
 import { getEnvironmentPath } from '../../../common/helpers/environment.helpers';
 import {
   APP_ENVIRONMENTS,
@@ -11,6 +10,7 @@ import {
   getConsentConfigError,
 } from '../../../modules/api/modules/legal/consents.constants';
 import { mailEnvValidation } from '../../../modules/api/modules/mail/mail.config';
+import { applyEnvDefaults, JWT_EXPIRES_IN_PATTERN } from '../env-defaults';
 import { AppConfigService } from './config.service';
 import appRegister from './register';
 
@@ -21,13 +21,13 @@ const envFilePath: string = getEnvironmentPath();
       envFilePath,
       load: [appRegister],
       validationSchema: Joi.object({
-        APP_NAME: Joi.string().required(),
+        APP_NAME: Joi.string().trim().allow(''), // defecto: mi-comodoro-server
         NODE_ENV: Joi.string()
           .valid('local', 'development', 'production')
           .default('development')
           .required(),
-        APP_URL: Joi.string().required(),
-        APP_PORT: Joi.number().default(DEFAULT_PORT).required(),
+        APP_URL: Joi.string().trim().allow(''), // defecto: http://localhost:<APP_PORT>
+        APP_PORT: Joi.number(), // defecto: 9000 (ver env-defaults.ts)
         // Plazo entre pedir la eliminación y el borrado permanente: máximo 30 días (se rechaza al arrancar)
         ACCOUNT_DELETION_RETENTION_DAYS: Joi.number()
           .integer()
@@ -56,14 +56,25 @@ const envFilePath: string = getEnvironmentPath();
           .default(DEFAULT_ADULT_AND_TERMS_VERSION),
         // Entorno que se graba en `consents`. Si falta: production con NODE_ENV=production, dev en otro caso
         APP_ENVIRONMENT: Joi.string().valid(...APP_ENVIRONMENTS),
-        // Obligatoria solo en producción (lista blanca CORS); en local/development se permite cualquier origen
-        FRONTEND_URL: Joi.string().when('NODE_ENV', {
-          is: 'production',
-          then: Joi.required(),
-          otherwise: Joi.optional().allow(''),
+        // Duración del token de acceso. Defecto 15m (nunca más larga); formato de `ms` (15m, 1h, 7d)
+        JWT_EXPIRES_IN: Joi.string().trim().allow('').pattern(JWT_EXPIRES_IN_PATTERN).messages({
+          'string.pattern.base':
+            'JWT_EXPIRES_IN debe ser una duración válida, por ejemplo 15m, 1h o 7d',
         }),
+        // Lista blanca CORS. Obligatoria en producción (sin defecto); fuera de producción el defecto es el dashboard local
+        FRONTEND_URL: Joi.string()
+          .messages({
+            'any.required': 'FRONTEND_URL es obligatoria en producción (lista blanca CORS)',
+          })
+          .when('NODE_ENV', {
+            is: 'production',
+            then: Joi.required(),
+            otherwise: Joi.optional().allow(''),
+          }),
         ...mailEnvValidation,
-      }).custom((env, helpers) => {
+      }).custom((rawEnv, helpers) => {
+        // Defectos de las variables no sensibles (se avisan en el arranque, ver env-defaults.ts)
+        const env = applyEnvDefaults(rawEnv) as Record<string, string | undefined>;
         // En producción no se arranca con versiones de consentimiento de borrador
         const error = getConsentConfigError(env);
         return error ? helpers.message({ custom: error }) : env;

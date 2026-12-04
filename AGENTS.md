@@ -74,6 +74,7 @@ Módulos en `src/modules/api/modules/<módulo>/{domain,application/services,infr
 | Política de datos y consentimiento | `docs/LEGAL.md`, `docs/PRIVACY.md` |
 | Beta por invitación | `docs/BETA-ACCESS.md` |
 | Variables de entorno | `.env.example` |
+| Variables con defecto y obligatorias | `docs/CONFIGURACION.md` |
 
 ## Agentes
 
