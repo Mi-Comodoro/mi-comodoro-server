@@ -30,7 +30,8 @@ export class UserEntity {
   id: string;
   @Column({ unique: true, name: 'email', nullable: false })
   email: string;
-  @Column({ name: 'password', nullable: true })
+  // select: false: el hash solo se lee pidiéndolo explícitamente (UserRepositoryImpl.findByEmail)
+  @Column({ name: 'password', nullable: true, select: false })
   password: string;
   @Column({ name: 'provider', nullable: false, default: PROVIDERS.LOCAL, enum: PROVIDERS })
   provider: string;
