@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountRepository } from '@/modules/api/modules/accounts/domain/repositories/account.respository';
+import { Budget } from '@/modules/api/modules/budgets/domain/budget';
 import { assertBudgetEditableForUser } from '@/modules/api/modules/budgets/domain/budget-guards';
 import { BudgetRepository } from '@/modules/api/modules/budgets/domain/repositories/budget.repository';
 import { CategoryType } from '@/modules/api/modules/categories/domain/category';
@@ -22,6 +23,8 @@ import { PlannedSaving, PlannedSavingStatus } from '../../domain/savings-planned
 import { PlannedSavingEntity } from '../../infrastructure/database/entities/saving-planned.entity';
 import { CreatePlannedSavingDto } from '../../infrastructure/dto/create-planned-saving.dto';
 import { GoalInterestService } from './goal-interest.service';
+
+const PLAN_COMPLETE_MESSAGE = 'Este plan ya está completo.';
 
 @Injectable()
 export class PlannedSavingService {
@@ -172,6 +175,68 @@ export class PlannedSavingService {
     if (budget.ownerId !== userId) throw new NotFoundException('Planned Savings not found');
     await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
+    const { interestTransaction } = await this.registerContribution(savingPlanned, budget, {});
+
+    const updated = await this.plannedSavingRepository.findById(id);
+    return { savingPlanned: updated!, interestTransaction };
+  }
+
+  /**
+   * Aporte tardío: completa el ahorro separado de un presupuesto ya cerrado. La transacción se registra en
+   * el presupuesto ACTIVO del mes, con la fecha real, y no baja su Disponible (el dinero ya estaba separado
+   * en el mes de origen). El plan pasa a COMPLETED con la fecha del aporte, sin reabrir el presupuesto
+   * cerrado. Siempre es el plan entero: cada plan es la parte de una meta.
+   */
+  async contributeLate(
+    id: string,
+    userId: string,
+  ): Promise<{ savingPlanned: PlannedSaving; interestTransaction: TransactionEntity | null }> {
+    const savingPlanned = await this.plannedSavingRepository.findById(id);
+    if (!savingPlanned) throw new NotFoundException('Planned Savings not found');
+
+    const origin = await this.budgetRepository.findById(savingPlanned.budgetId);
+    if (!origin || origin.ownerId !== userId)
+      throw new NotFoundException('Planned Savings not found');
+
+    if (savingPlanned.status === PlannedSavingStatus.COMPLETED) {
+      throw new BadRequestException(PLAN_COMPLETE_MESSAGE);
+    }
+    if (savingPlanned.status !== PlannedSavingStatus.PENDING) {
+      throw new BadRequestException('Este ahorro no tiene aportes pendientes.');
+    }
+    if (origin.status !== 'CLOSED') {
+      throw new BadRequestException(
+        'Este ahorro es de un mes abierto: aporta desde el presupuesto de ese mes.',
+      );
+    }
+
+    const target = await this.budgetRepository.findDefaultActiveByOwnerId(userId);
+    if (!target) {
+      throw new BadRequestException(
+        'No tienes un presupuesto activo este mes. Crea o activa uno para registrar el aporte.',
+      );
+    }
+    await assertBudgetEditableForUser(this.userRepository, userId, target);
+
+    const { interestTransaction } = await this.registerContribution(savingPlanned, target, {
+      carriedFromBudgetId: origin.id as string,
+      requirePending: true,
+    });
+
+    const updated = await this.plannedSavingRepository.findById(id);
+    return { savingPlanned: updated!, interestTransaction };
+  }
+
+  /**
+   * Registra el aporte de un ahorro planificado: marca el plan como completado, guarda la transacción de
+   * ahorro en `txBudget` y abona el rendimiento de la meta si toca. Lo comparten «Marcar como hecho» y el
+   * aporte tardío (`carriedFromBudgetId` + `requirePending`).
+   */
+  private async registerContribution(
+    savingPlanned: PlannedSaving,
+    txBudget: Budget,
+    opts: { carriedFromBudgetId?: string; requirePending?: boolean },
+  ): Promise<{ interestTransaction: TransactionEntity | null }> {
     const category = await this.categoryRepository.findByType(CategoryType.SAVINGS);
     if (!category) throw new NotFoundException('Categoría de ahorro no encontrada');
 
@@ -179,7 +244,7 @@ export class PlannedSavingService {
       ? await this.goalsRepository.findById(savingPlanned.savingGoalId)
       : null;
     const primaryAccount = await this.accountRepository.findPrimaryByUserId(
-      budget.ownerId as string,
+      txBudget.ownerId as string,
     );
 
     // Rendimiento de la cuenta de la meta: se abona al completar el aporte si ya toca según la
@@ -199,22 +264,29 @@ export class PlannedSavingService {
 
     // Atomic section: saving update + savings tx + optional interest tx + date update
     const result = await this.dataSource.transaction(async (manager) => {
-      await manager.update(
+      // Aporte tardío: el cambio es condicional, así dos envíos a la vez no crean dos transacciones
+      const marked = await manager.update(
         PlannedSavingEntity,
-        { id },
+        opts.requirePending
+          ? { id: savingPlanned.id, status: PlannedSavingStatus.PENDING }
+          : { id: savingPlanned.id },
         {
           status: PlannedSavingStatus.COMPLETED,
           completedAt: today,
         },
       );
+      if (opts.requirePending && !marked.affected) {
+        throw new BadRequestException(PLAN_COMPLETE_MESSAGE);
+      }
 
       await manager.save(TransactionEntity, {
         amount: savingPlanned.amount,
         type: 'savings' as const,
         source: goal?.name ?? 'Ahorro',
-        userId: budget.ownerId,
-        budgetId: savingPlanned.budgetId,
+        userId: txBudget.ownerId,
+        budgetId: txBudget.id as string,
         categoryId: category.id,
+        carriedFromBudgetId: opts.carriedFromBudgetId,
         accountId: savingPlanned.accountId,
         fromAccountId: primaryAccount?.id,
         toAccountId: savingPlanned.accountId,
@@ -229,7 +301,7 @@ export class PlannedSavingService {
           goalId: goal.id as string,
           annualRatePct: annualRate,
           frequency,
-          budgetId: savingPlanned.budgetId,
+          budgetId: txBudget.id as string,
           categoryId: category.id as string,
           today,
         });
@@ -252,7 +324,6 @@ export class PlannedSavingService {
       });
     }
 
-    const updated = await this.plannedSavingRepository.findById(id);
-    return { savingPlanned: updated!, interestTransaction: result };
+    return { interestTransaction: result };
   }
 }

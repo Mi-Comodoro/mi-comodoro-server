@@ -20,6 +20,7 @@ const mockRepo = {
   find: jest.fn(),
   update: jest.fn(),
   createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
+  manager: { query: jest.fn() },
 };
 
 const makeTransactionEntity = (overrides = {}) => ({
@@ -192,6 +193,20 @@ describe('TransactionRepositoryImpl', () => {
       const result = await repository.getGoalSummary('goal-1', 'user-1', 'acc-1', 'Vacaciones');
       expect(result.totalSavings).toBe(0);
       expect(result.totalInterest).toBe(0);
+    });
+  });
+  describe('getBudgetTotals', () => {
+    it('no cuenta los aportes tardíos: pagan ahorro separado de un mes cerrado', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        { type: 'income', total: '5000000' },
+        { type: 'savings', total: '600000' },
+      ]);
+      mockRepo.manager.query.mockResolvedValue([{ total: '0' }]);
+
+      const totals = await repository.getBudgetTotals('budget-1');
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('t.carried_from_budget_id IS NULL');
+      expect(totals).toEqual({ income: 5000000, expense: 0, savings: 600000, reserved: 0 });
     });
   });
 });

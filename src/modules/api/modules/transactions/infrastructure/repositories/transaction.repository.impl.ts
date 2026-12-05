@@ -119,6 +119,8 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       .addSelect('COALESCE(SUM(t.amount), 0)', 'total')
       .where('t.budget_id = :budgetId', { budgetId })
       .andWhere('t.nulled_at IS NULL')
+      // Un aporte tardío paga ahorro separado de un mes cerrado: no baja el Disponible de este presupuesto
+      .andWhere('t.carried_from_budget_id IS NULL')
       .groupBy('t.type')
       .getRawMany<{ type: string; total: string }>();
 

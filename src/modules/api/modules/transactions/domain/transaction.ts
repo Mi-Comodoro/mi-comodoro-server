@@ -12,6 +12,7 @@ export interface Transaction {
   plannedExpenseId?: string;
   plannedIncomeId?: string;
   plannedSavingId?: string;
+  carriedFromBudgetId?: string; // aporte tardío: presupuesto de origen del ahorro
   accountId?: string; // ← faltaba, lo usás en savings
   savingGoalId?: string;
 

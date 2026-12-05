@@ -18,7 +18,7 @@ const mockPlannedSavingRepo = {
 };
 const mockGoalsRepo = { findByIdAndUser: jest.fn(), findById: jest.fn(), update: jest.fn() };
 const mockGoalHistoryRepo = { add: jest.fn() };
-const mockBudgetRepo = { findById: jest.fn() };
+const mockBudgetRepo = { findById: jest.fn(), findDefaultActiveByOwnerId: jest.fn() };
 const mockCategoryRepo = { findByType: jest.fn() };
 const mockAccountRepo = { findPrimaryByUserId: jest.fn(), findByIdAndUser: jest.fn() };
 const mockAllocationRepo = { find: jest.fn() };
@@ -406,6 +406,128 @@ describe('PlannedSavingService', () => {
       );
     });
   });
+  // ─── contributeLate ────────────────────────────────────────────────────────
+  describe('contributeLate', () => {
+    // Ingreso 5.000.000, ahorro 20 % = 1.000.000 repartido 60/40 entre dos metas:
+    // el plan de 600.000 se aportó a tiempo en octubre y el de 400.000 queda pendiente al cerrar.
+    // Las respuestas encoladas con Once de una prueba no deben pasar a la siguiente
+    beforeEach(() => {
+      mockPlannedSavingRepo.findById.mockReset();
+      mockBudgetRepo.findById.mockReset();
+      mockBudgetRepo.findDefaultActiveByOwnerId.mockReset();
+    });
+
+    const closedBudget = () => makeBudget({ id: 'closed-1', status: 'CLOSED' });
+    const activeBudget = () => makeBudget({ id: 'active-1', status: 'ACTIVE' });
+    const latePlan = (overrides = {}) =>
+      makeSaving({ id: 'ps-2', budgetId: 'closed-1', amount: 400000, ...overrides });
+
+    const arrange = () => {
+      mockPlannedSavingRepo.findById
+        .mockResolvedValueOnce(latePlan())
+        .mockResolvedValueOnce(latePlan({ status: PlannedSavingStatus.COMPLETED }));
+      mockBudgetRepo.findById.mockResolvedValue(closedBudget());
+      mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue(activeBudget());
+      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-1' });
+      mockGoalsRepo.findById.mockResolvedValue({
+        id: 'goal-1',
+        name: 'Viaje',
+        accountId: 'acc-1',
+        userId: 'user-1',
+        status: 'IN_PROGRESS',
+      });
+      mockAccountRepo.findPrimaryByUserId.mockResolvedValue({ id: 'primary-acc' });
+      mockAccountRepo.findByIdAndUser.mockResolvedValue({ interestRate: 0 });
+      mockManager.update.mockResolvedValue({ affected: 1 });
+    };
+
+    it('registra el aporte en el presupuesto activo, fuera de su Disponible, y completa el plan', async () => {
+      arrange();
+
+      const result = await service.contributeLate('ps-2', 'user-1');
+
+      expect(mockManager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { id: 'ps-2', status: PlannedSavingStatus.PENDING },
+        expect.objectContaining({ status: PlannedSavingStatus.COMPLETED }),
+      );
+      expect(mockManager.save).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          type: 'savings',
+          amount: 400000,
+          budgetId: 'active-1',
+          carriedFromBudgetId: 'closed-1',
+          plannedSavingId: 'ps-2',
+          savingGoalId: 'goal-1',
+        }),
+      );
+      expect(result.savingPlanned.status).toBe(PlannedSavingStatus.COMPLETED);
+    });
+
+    it('un plan ya completo responde «Este plan ya está completo.»', async () => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(
+        latePlan({ status: PlannedSavingStatus.COMPLETED }),
+      );
+      mockBudgetRepo.findById.mockResolvedValue(closedBudget());
+
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
+        'Este plan ya está completo.',
+      );
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('si otro envío lo completó entre la lectura y el cambio, no crea otra transacción', async () => {
+      arrange();
+      mockManager.update.mockResolvedValue({ affected: 0 });
+
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
+        'Este plan ya está completo.',
+      );
+      expect(mockManager.save).not.toHaveBeenCalled();
+    });
+
+    it('un plan que no existe o es de otra persona responde 404', async () => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(null);
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(NotFoundException);
+
+      mockPlannedSavingRepo.findById.mockResolvedValue(latePlan());
+      mockBudgetRepo.findById.mockResolvedValue({ ...closedBudget(), ownerId: 'other-user' });
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(NotFoundException);
+    });
+
+    it('si el mes de origen sigue abierto, el aporte va por su presupuesto', async () => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(latePlan());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ id: 'closed-1', status: 'ACTIVE' }));
+
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
+        'Este ahorro es de un mes abierto: aporta desde el presupuesto de ese mes.',
+      );
+    });
+
+    it('sin presupuesto activo responde un error en español', async () => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(latePlan());
+      mockBudgetRepo.findById.mockResolvedValue(closedBudget());
+      mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue(null);
+
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
+        'No tienes un presupuesto activo este mes. Crea o activa uno para registrar el aporte.',
+      );
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('un ahorro omitido (pausa) no se puede aportar', async () => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(
+        latePlan({ status: PlannedSavingStatus.SKIPPED }),
+      );
+      mockBudgetRepo.findById.mockResolvedValue(closedBudget());
+
+      await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
+        'Este ahorro no tiene aportes pendientes.',
+      );
+    });
+  });
+
   describe('presupuesto editable', () => {
     // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
     const period = (() => {
