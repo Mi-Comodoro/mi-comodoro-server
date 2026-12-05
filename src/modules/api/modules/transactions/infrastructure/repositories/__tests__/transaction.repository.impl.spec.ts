@@ -128,6 +128,22 @@ describe('TransactionRepositoryImpl', () => {
       );
     });
 
+    it('el filtro savings devuelve solo aportes, sin rendimiento', async () => {
+      mockRepo.findAndCount.mockResolvedValue([[], 0]);
+      await repository.findByBudget('budget-1', { type: 'savings' });
+      expect(mockRepo.findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ type: 'savings' }) }),
+      );
+    });
+
+    it('el filtro interest devuelve solo rendimientos', async () => {
+      mockRepo.findAndCount.mockResolvedValue([[], 0]);
+      await repository.findByBudget('budget-1', { type: 'interest' });
+      expect(mockRepo.findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ type: 'interest' }) }),
+      );
+    });
+
     it('applies date range filter when both dates provided', async () => {
       mockRepo.findAndCount.mockResolvedValue([[], 0]);
       await repository.findByBudget('budget-1', {
