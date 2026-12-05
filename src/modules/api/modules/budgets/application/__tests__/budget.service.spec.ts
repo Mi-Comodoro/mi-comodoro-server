@@ -313,6 +313,72 @@ describe('BudgetService', () => {
         expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
         expect(result.id).toBe('nuevo');
       });
+
+      describe('mes siguiente al origen (duplicado pedido por la persona)', () => {
+        const duplicate = (month: string, year: string) =>
+          service.createMonthlyBudget({
+            userId: 'u-1',
+            month,
+            year,
+            mode: 'clone',
+            sourceBudgetId: 'mio',
+            requireNextMonth: true,
+          });
+
+        beforeEach(() => {
+          jest
+            .spyOn(
+              service as never as { cloneMonthlyConfiguration: () => Promise<void> },
+              'cloneMonthlyConfiguration',
+            )
+            .mockResolvedValue(undefined);
+          mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'nuevo' }));
+        });
+
+        it.each([
+          ['el mismo mes', '12', '2026'],
+          ['un mes anterior', '11', '2026'],
+          ['dos meses después', '2', '2027'],
+          ['el mismo mes del año siguiente', '12', '2027'],
+        ])('rechaza %s con 400', async (_name, month, year) => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Diciembre', year: 2026 }),
+          );
+
+          await expect(duplicate(month, year)).rejects.toThrow(BadRequestException);
+          expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+        });
+
+        it('tras diciembre acepta enero del año siguiente', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Diciembre', year: 2026 }),
+          );
+
+          await duplicate('1', '2027');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+
+        it('acepta el mes siguiente dentro del mismo año', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Junio', year: 2024 }),
+          );
+
+          await duplicate('7', '2024');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+
+        it('sin la opción (cierre automático) no impone el mes siguiente', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Octubre', year: 2026 }),
+          );
+
+          await clone('mio');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+      });
     });
   });
 

@@ -62,6 +62,10 @@ export class BudgetController {
   @ApiErrorResponse(HttpStatus.CONFLICT, 'Budget already exists for the selected month and year')
   @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Finances not found for user')
   @ApiErrorResponse(HttpStatus.BAD_REQUEST, 'Invalid month value')
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'A budget can only be duplicated to the month after the source budget',
+  )
   async create(@CurrentUser() user: JwtPayload, @Body() body: CreateBudgetDto) {
     this.logger.info(
       this.context,
@@ -74,6 +78,7 @@ export class BudgetController {
       mode: body.mode,
       sourceBudgetId: body.sourceBudgetId,
       name: body.name,
+      requireNextMonth: true,
     });
   }
 
