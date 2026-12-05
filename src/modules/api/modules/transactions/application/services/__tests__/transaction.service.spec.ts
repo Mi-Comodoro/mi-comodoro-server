@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 
@@ -184,14 +184,23 @@ describe('TransactionService', () => {
       );
     });
 
-    it('throws ForbiddenException when account does not belong to user', async () => {
+    it('responde 404 «Account not found» tanto si la cuenta no existe como si es ajena', async () => {
       mockBudgetRepo.findById.mockResolvedValue(makeBudget());
       mockCategoryRepo.findById.mockResolvedValue({ id: 'cat-1' });
+      // El repositorio filtra por usuario: inexistente y ajena devuelven null
       mockAccountRepo.findByIdAndUser.mockResolvedValue(null);
-      const dto = { ...baseDto, accountId: 'acc-1' };
-      await expect(service.createManual(dto as never, 'user-1')).rejects.toThrow(
-        ForbiddenException,
-      );
+      const errors: unknown[] = [];
+      for (const accountId of ['inexistente', 'ajena']) {
+        const err = await service
+          .createManual({ ...baseDto, accountId } as never, 'user-1')
+          .catch((e: unknown) => e);
+        errors.push(err);
+      }
+      expect(errors[0]).toBeInstanceOf(NotFoundException);
+      expect(errors[1]).toBeInstanceOf(NotFoundException);
+      expect((errors[0] as Error).message).toBe('Account not found');
+      expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+      expect(mockAccountRepo.findByIdAndUser).toHaveBeenCalledWith('ajena', 'user-1');
     });
 
     it('throws BadRequestException when amount is zero', async () => {

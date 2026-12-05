@@ -267,6 +267,53 @@ describe('BudgetService', () => {
       );
       expect(result.month).toBe('Junio');
     });
+
+    describe('clonar con presupuesto de origen', () => {
+      const clone = (sourceBudgetId: string) =>
+        service.createMonthlyBudget({
+          userId: 'u-1',
+          month: '6',
+          year: '2024',
+          mode: 'clone',
+          sourceBudgetId,
+        });
+
+      beforeEach(() => {
+        mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+        mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      });
+
+      it('origen inexistente y ajeno responden 404 idéntico («Budget not found»)', async () => {
+        mockBudgetRepo.findById.mockResolvedValueOnce(null);
+        const missing = await clone('no-existe').catch((e: unknown) => e);
+        mockBudgetRepo.findById.mockResolvedValueOnce(makeBudget({ financesId: 'otras-finanzas' }));
+        const foreign = await clone('ajeno').catch((e: unknown) => e);
+
+        expect(missing).toBeInstanceOf(NotFoundException);
+        expect(foreign).toBeInstanceOf(NotFoundException);
+        expect((foreign as Error).message).toBe('Budget not found');
+        expect((foreign as Error).message).toBe((missing as Error).message);
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('el dueño sigue pudiendo clonar su propio presupuesto', async () => {
+        mockBudgetRepo.findById.mockResolvedValue(
+          makeBudget({ id: 'mio', financesId: 'finances-1' }),
+        );
+        mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'nuevo' }));
+        jest
+          .spyOn(
+            service as never as { cloneMonthlyConfiguration: () => Promise<void> },
+            'cloneMonthlyConfiguration',
+          )
+          .mockResolvedValue(undefined);
+
+        const result = await clone('mio');
+
+        expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        expect(result.id).toBe('nuevo');
+      });
+    });
   });
 
   // ─── getAllBudgetsByUserId ──────────────────────────────────────────────────
