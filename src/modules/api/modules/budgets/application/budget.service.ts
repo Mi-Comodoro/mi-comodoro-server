@@ -30,6 +30,7 @@ import { SavingAllocationRepository } from '../../savings/domain/repositories/al
 import { Budget, BudgetStatus } from '../domain/budget';
 import {
   BUDGET_MONTH_NAMES,
+  budgetMonthNumber,
   DEFAULT_BUDGET_TIMEZONE,
   isBudgetExpired,
 } from '../domain/budget-guards';
@@ -47,6 +48,8 @@ type CreateBudgetInput = {
   mode: 'empty' | 'clone';
   sourceBudgetId?: string;
   name?: string;
+  /** Al duplicar a petición de la persona: el destino solo puede ser el mes siguiente al del origen. */
+  requireNextMonth?: boolean;
 };
 
 @Injectable()
@@ -94,6 +97,10 @@ export class BudgetService {
       input.mode === 'clone'
         ? await this.resolveSourceBudget(finances.id, month, year, input.sourceBudgetId)
         : null;
+
+    if (input.requireNextMonth && sourceBudget) {
+      this.assertNextMonthOf(sourceBudget, month, year);
+    }
 
     const budgetToCreate = sourceBudget
       ? this.buildBudgetFromSource(sourceBudget, input.userId, finances.id, month, year, input.name)
@@ -601,6 +608,22 @@ export class BudgetService {
       savingGoalId: goalId,
     });
   }
+  /**
+   * «Mes siguiente al origen»: mes del origen + 1; tras diciembre, enero del año siguiente.
+   * Solo aplica al duplicado pedido por la persona: el cierre automático clona al mes en curso
+   * y no pasa por aquí.
+   */
+  private assertNextMonthOf(source: Budget, month: string, year: number): void {
+    const sourceMonth = budgetMonthNumber(source.month);
+    const targetMonth = budgetMonthNumber(month);
+    if (!sourceMonth || !targetMonth) return;
+    if (year * 12 + targetMonth !== source.year * 12 + sourceMonth + 1) {
+      throw new BadRequestException(
+        'A budget can only be duplicated to the month after the source budget',
+      );
+    }
+  }
+
   private async resolveSourceBudget(
     financesId: string,
     month: string,
