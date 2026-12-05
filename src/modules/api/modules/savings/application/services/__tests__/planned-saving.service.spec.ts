@@ -406,6 +406,46 @@ describe('PlannedSavingService', () => {
       );
     });
   });
+  // ─── getFulfillment ────────────────────────────────────────────────────────
+  describe('getFulfillment', () => {
+    it('devuelve el estado de cada plan y el resumen del mes', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ id: 'closed-1', status: 'CLOSED', month: 'Octubre', year: 2026 }),
+      );
+      mockPlannedSavingRepo.findByBudget.mockResolvedValue([
+        makeSaving({
+          id: 'a',
+          amount: 600000,
+          status: PlannedSavingStatus.COMPLETED,
+          completedAt: new Date('2026-10-15T15:00:00Z'),
+        }),
+        makeSaving({
+          id: 'b',
+          amount: 400000,
+          status: PlannedSavingStatus.COMPLETED,
+          completedAt: new Date('2026-11-12T15:00:00Z'),
+        }),
+      ]);
+
+      const result = await service.getFulfillment('closed-1', 'user-1');
+
+      expect(result.savings.map((x) => x.fulfillment)).toEqual(['on_time', 'late']);
+      expect(result.summary).toEqual(
+        expect.objectContaining({
+          separated: 1000000,
+          onTime: 600000,
+          late: 400000,
+          percentOnTime: 60,
+        }),
+      );
+    });
+
+    it('un presupuesto ajeno o inexistente responde 404', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'other-user' }));
+      await expect(service.getFulfillment('budget-1', 'user-1')).rejects.toThrow(NotFoundException);
+    });
+  });
+
   describe('presupuesto editable', () => {
     // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
     const period = (() => {

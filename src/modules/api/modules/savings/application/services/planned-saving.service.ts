@@ -17,6 +17,12 @@ import { SavingAllocationRepository } from '../../domain/repositories/allocation
 import { GoalHistoryRepository } from '../../domain/repositories/goal-history.repository';
 import { GoalsRepository } from '../../domain/repositories/goals.repository';
 import { PlannedSavingRepository } from '../../domain/repositories/planned.repository';
+import {
+  FulfillmentSummary,
+  getSavingFulfillment,
+  SavingFulfillment,
+  summarizeFulfillment,
+} from '../../domain/saving-fulfillment';
 import { GoalStatus } from '../../domain/savings-goals';
 import { PlannedSaving, PlannedSavingStatus } from '../../domain/savings-planned';
 import { PlannedSavingEntity } from '../../infrastructure/database/entities/saving-planned.entity';
@@ -51,6 +57,34 @@ export class PlannedSavingService {
     }
 
     return await this.plannedSavingRepository.findByBudget(budgetId);
+  }
+
+  /**
+   * Cumplimiento del ahorro separado de un presupuesto, calculado al consultar: cada plan sale
+   * a_tiempo / tarde / pendiente / omitido y el resumen trae el % aportado dentro del mes.
+   */
+  async getFulfillment(
+    budgetId: string,
+    userId: string,
+  ): Promise<{
+    summary: FulfillmentSummary;
+    savings: (PlannedSaving & { fulfillment: SavingFulfillment })[];
+  }> {
+    const budget = await this.budgetRepository.findById(budgetId);
+    if (!budget || budget.ownerId !== userId) {
+      throw new NotFoundException('Budget not found');
+    }
+
+    const timezone = (await this.userRepository.findTimezoneById(userId)) ?? undefined;
+    const savings = await this.plannedSavingRepository.findByBudget(budgetId);
+
+    return {
+      summary: summarizeFulfillment(savings, budget, timezone),
+      savings: savings.map((saving) => ({
+        ...saving,
+        fulfillment: getSavingFulfillment(saving, budget, timezone),
+      })),
+    };
   }
 
   async create(userId: string, dto: CreatePlannedSavingDto): Promise<PlannedSaving[]> {
