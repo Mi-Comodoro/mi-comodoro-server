@@ -11,11 +11,13 @@ import { roundMoney } from '@/common/helpers/money.helpers';
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountRepository } from '@/modules/api/modules/accounts/domain/repositories/account.respository';
+import { assertBudgetEditableForUser } from '@/modules/api/modules/budgets/domain/budget-guards';
 import { BudgetRepository } from '@/modules/api/modules/budgets/domain/repositories/budget.repository';
 import { CategoryType } from '@/modules/api/modules/categories/domain/category';
 import { CategoryRepository } from '@/modules/api/modules/categories/domain/repositories/category.repository';
 import { PlannedIncomeEntity } from '@/modules/api/modules/incomes/infrstructure/database/entities/incomes-planned.entity';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
+import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
 import { SavingAllocationRepository } from '../../domain/repositories/allocation.repository';
 import { GoalHistoryRepository } from '../../domain/repositories/goal-history.repository';
@@ -42,6 +44,7 @@ export class PlannedSavingService {
     @Inject('AccountRepository') private readonly accountRepository: AccountRepository,
     @Inject('SavingAllocationRepository')
     private readonly allocationRepository: SavingAllocationRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     private readonly dataSource: DataSource,
     private readonly logger: LoggerProviderService,
   ) {}
@@ -59,7 +62,7 @@ export class PlannedSavingService {
     const budget = await this.budgetRepository.findById(dto.budgetId);
     if (!budget) throw new NotFoundException('Budget not found');
     if (budget.ownerId !== userId) throw new ForbiddenException('Budget not found');
-    if (budget.status !== 'ACTIVE') throw new BadRequestException('Budget is not active');
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     let savingDate = new Date();
     if (dto.plannedIncomeId) {
@@ -138,6 +141,7 @@ export class PlannedSavingService {
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Ahorro planificado no encontrado');
     }
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     const goal = await this.goalsRepository.findByIdAndUser(savingGoalId, userId);
     if (!goal) throw new NotFoundException('Meta de ahorro no encontrada');
@@ -171,6 +175,7 @@ export class PlannedSavingService {
     const budget = await this.budgetRepository.findById(savingPlanned.budgetId);
     if (!budget) throw new NotFoundException('Budget not found');
     if (budget.ownerId !== userId) throw new NotFoundException('Planned Savings not found');
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     const category = await this.categoryRepository.findByType(CategoryType.SAVINGS);
     if (!category) throw new NotFoundException('Categoría de ahorro no encontrada');

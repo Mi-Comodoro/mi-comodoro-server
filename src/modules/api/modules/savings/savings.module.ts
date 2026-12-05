@@ -6,6 +6,7 @@ import { BudgetModule } from '../budgets/budget.module';
 import { CategoryModule } from '../categories/category.module';
 import { FinancesModule } from '../finances/finances.module';
 import { TransactionModule } from '../transactions/transaction.module';
+import { UsersModule } from '../users/users.module';
 import { SavingAllocationService } from './application/services/allocations.service';
 import { GoalWithdrawalService } from './application/services/goal-withdrawal.service';
 import { GoalsService } from './application/services/goals.service';
@@ -33,6 +34,7 @@ import { PlannedSavingRepositoryImpl } from './infrastructure/repositories/plann
     ]),
     AccountModule,
     forwardRef(() => BudgetModule),
+    forwardRef(() => UsersModule),
     CategoryModule,
     FinancesModule,
     TransactionModule,

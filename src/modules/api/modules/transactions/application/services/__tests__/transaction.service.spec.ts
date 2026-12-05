@@ -50,6 +50,8 @@ const makeTransaction = (overrides = {}) => ({
   ...overrides,
 });
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('TransactionService', () => {
   let service: TransactionService;
 
@@ -61,6 +63,7 @@ describe('TransactionService', () => {
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'AccountRepository', useValue: mockAccountRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: getDataSourceToken(), useValue: mockDataSource },
       ],
@@ -365,6 +368,57 @@ describe('TransactionService', () => {
       mockTransactionRepo.softDelete.mockResolvedValue({ affected: 1 });
 
       await expect(service.softDeleteTransaction('txn-1', 'user-1')).resolves.toBeUndefined();
+    });
+  });
+  describe('presupuesto editable', () => {
+    // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
+    const period = (() => {
+      const d = new Date(Date.now() - 5 * 3600 * 1000);
+      const names = [
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre',
+      ];
+      return { month: names[d.getUTCMonth()], year: d.getUTCFullYear() };
+    })();
+    const notEditable = [
+      ['CLOSED', { status: 'CLOSED', ...period }],
+      ['PLANNED', { status: 'PLANNED', ...period }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ] as const;
+
+    it.each(notEditable)('updateTransaction rechaza un presupuesto %s', async (_l, budget) => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.updateTransaction('txn-1', 'user-1', {})).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockTransactionRepo.update).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('softDeleteTransaction rechaza un presupuesto %s', async (_l, budget) => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.softDeleteTransaction('txn-1', 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockTransactionRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('updateTransaction acepta un presupuesto ACTIVE del mes actual', async () => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ status: 'ACTIVE', ...period }));
+      mockTransactionRepo.update.mockResolvedValue(makeTransaction());
+      await expect(service.updateTransaction('txn-1', 'user-1', {})).resolves.toBeDefined();
     });
   });
 });

@@ -29,6 +29,11 @@ import { PlannedIncomeRepository } from '../../incomes/domain/repositories/incom
 import { SavingAllocationRepository } from '../../savings/domain/repositories/allocation.repository';
 import { Budget, BudgetStatus } from '../domain/budget';
 import {
+  BUDGET_MONTH_NAMES,
+  DEFAULT_BUDGET_TIMEZONE,
+  isBudgetExpired,
+} from '../domain/budget-guards';
+import {
   BudgetHistoricalSummary,
   BudgetRepository,
 } from '../domain/repositories/budget.repository';
@@ -47,20 +52,7 @@ type CreateBudgetInput = {
 @Injectable()
 export class BudgetService {
   private readonly context: string = BudgetService.name;
-  private readonly monthNames = [
-    'Enero',
-    'Febrero',
-    'Marzo',
-    'Abril',
-    'Mayo',
-    'Junio',
-    'Julio',
-    'Agosto',
-    'Septiembre',
-    'Octubre',
-    'Noviembre',
-    'Diciembre',
-  ];
+  private readonly monthNames = BUDGET_MONTH_NAMES;
 
   constructor(
     private readonly logger: LoggerProviderService,
@@ -252,7 +244,13 @@ export class BudgetService {
   async active(budgetId: string, userId?: string) {
     this.logger.info(this.context, `Getting budget by ID: ${budgetId}`);
     if (userId) {
-      await this.assertBudgetOwner(budgetId, userId);
+      const budget = await this.assertBudgetOwner(budgetId, userId);
+      // Un mes pasado no se activa (PLANNED y CLOSED sí pueden); misma regla de mes que assertBudgetEditable
+      const timezone =
+        (await this.userRepository.findTimezoneById(userId)) ?? DEFAULT_BUDGET_TIMEZONE;
+      if (isBudgetExpired(budget, timezone)) {
+        throw new BadRequestException('Cannot activate a budget from a past month');
+      }
       // Solo el endpoint de usuario exige el checklist; las activaciones internas no pasan userId
       await this.assertCanActivate(budgetId, userId);
     } else {

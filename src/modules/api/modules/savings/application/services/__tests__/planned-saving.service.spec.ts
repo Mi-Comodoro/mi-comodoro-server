@@ -52,6 +52,8 @@ const makeSaving = (overrides = {}) => ({
   ...overrides,
 });
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('PlannedSavingService', () => {
   let service: PlannedSavingService;
 
@@ -65,6 +67,7 @@ describe('PlannedSavingService', () => {
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'AccountRepository', useValue: mockAccountRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: 'SavingAllocationRepository', useValue: mockAllocationRepo },
         { provide: DataSource, useValue: mockDataSource },
         { provide: LoggerProviderService, useValue: mockLogger },
@@ -384,6 +387,50 @@ describe('PlannedSavingService', () => {
         'user-1',
         expect.objectContaining({ status: 'IN_PROGRESS' }),
       );
+    });
+  });
+  describe('presupuesto editable', () => {
+    // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
+    const period = (() => {
+      const d = new Date(Date.now() - 5 * 3600 * 1000);
+      const names = [
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre',
+      ];
+      return { month: names[d.getUTCMonth()], year: d.getUTCFullYear() };
+    })();
+    const notEditable = [
+      ['CLOSED', { status: 'CLOSED', ...period }],
+      ['PLANNED', { status: 'PLANNED', ...period }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ] as const;
+
+    it.each(notEditable)('markAsDone rechaza un presupuesto %s', async (_l, budget) => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(makeSaving());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.markAsDone('ps-1', 'user-1')).rejects.toThrow(
+        new BadRequestException('Budget is not active'),
+      );
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('assignGoal rechaza un presupuesto %s', async (_l, budget) => {
+      mockPlannedSavingRepo.findById.mockResolvedValue(makeSaving());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.assignGoal('ps-1', 'goal-1', 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockPlannedSavingRepo.update).not.toHaveBeenCalled();
     });
   });
 });

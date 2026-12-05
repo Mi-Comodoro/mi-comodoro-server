@@ -11,8 +11,10 @@ import { DataSource } from 'typeorm';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AccountRepository } from '../../../accounts/domain/repositories/account.respository';
+import { assertBudgetEditableForUser } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { CategoryRepository } from '../../../categories/domain/repositories/category.repository';
+import { UserRepository } from '../../../users/domain/user.repository';
 import { assertSufficientBalance } from '../../domain/budget-balance';
 import { TransactionRepository } from '../../domain/repositories/transaction.repository';
 import { Transaction, TransactionFilters } from '../../domain/transaction';
@@ -33,6 +35,7 @@ export class TransactionService {
     private readonly categoryRepository: CategoryRepository,
     @Inject('AccountRepository')
     private readonly accountRepository: AccountRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     private readonly logger: LoggerProviderService,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
@@ -87,9 +90,7 @@ export class TransactionService {
     if (budget.ownerId !== userId) {
       throw new NotFoundException('Budget not found');
     }
-    if (budget.status !== 'ACTIVE') {
-      throw new BadRequestException('Budget is not active');
-    }
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     // TODO(bug-8): Validar que transactionDate cae dentro del período del presupuesto (budget.month/budget.year).
     // El presupuesto almacena el mes como string (p.ej. "mayo") y el año como número, no como fechas ISO.
@@ -169,6 +170,8 @@ export class TransactionService {
       throw new NotFoundException('Transaction not found');
     }
 
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
+
     // Validar category si se proporciona
     if (updateData.categoryId) {
       const category = await this.categoryRepository.findById(updateData.categoryId);
@@ -231,6 +234,8 @@ export class TransactionService {
     if (budget.ownerId !== userId) {
       throw new NotFoundException('Transaction not found');
     }
+
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     const deleted = await this.transactionRepository.softDelete(id);
 

@@ -58,6 +58,8 @@ const activeBudget = {
   savingsLimit: 30,
 };
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('PlannedIncomeService', () => {
   let service: PlannedIncomeService;
 
@@ -73,6 +75,7 @@ describe('PlannedIncomeService', () => {
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'AccountRepository', useValue: mockAccountRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: getDataSourceToken(), useValue: mockDataSource },
       ],
     }).compile();
@@ -365,6 +368,73 @@ describe('PlannedIncomeService', () => {
       mockPlannedIncomeRepo.delete.mockResolvedValue(undefined);
       await service.deletePlannedIncome('pi-1', 'u-1');
       expect(mockPlannedIncomeRepo.delete).toHaveBeenCalledWith('pi-1');
+    });
+  });
+  describe('presupuesto editable', () => {
+    // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
+    const period = (() => {
+      const d = new Date(Date.now() - 5 * 3600 * 1000);
+      const names = [
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre',
+      ];
+      return { month: names[d.getUTCMonth()], year: d.getUTCFullYear() };
+    })();
+    const notEditable = [
+      ['CLOSED', { status: 'CLOSED', ...period }],
+      ['PLANNED', { status: 'PLANNED', ...period }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ] as const;
+    const data = {
+      budgetId: 'b-1',
+      amount: 1000,
+      date: new Date('2026-06-01'),
+      source: 'Freelance',
+    };
+
+    it.each(notEditable)('createManual rechaza un presupuesto %s', async (_l, budget) => {
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, ...budget });
+      await expect(service.createManual(data, 'u-1')).rejects.toThrow(
+        new BadRequestException('Budget is not active'),
+      );
+      expect(mockPlannedIncomeRepo.create).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('deletePlannedIncome rechaza un presupuesto %s', async (_l, budget) => {
+      mockPlannedIncomeRepo.findById.mockResolvedValue({ id: 'pi-1', budgetId: 'b-1' });
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, ...budget });
+      await expect(service.deletePlannedIncome('pi-1', 'u-1')).rejects.toThrow(BadRequestException);
+      expect(mockPlannedIncomeRepo.delete).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)(
+      'markAsReceive rechaza un presupuesto %s sin actualizar ni transaccionar',
+      async (_l, budget) => {
+        mockPlannedIncomeRepo.findById.mockResolvedValue({
+          id: 'pi-1',
+          budgetId: 'b-1',
+          amount: 1000,
+        });
+        mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, ...budget });
+        await expect(service.markAsReceive('pi-1', 'u-1')).rejects.toThrow(BadRequestException);
+        expect(mockDataSource.transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('createManual acepta un presupuesto ACTIVE del mes actual', async () => {
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, ...period });
+      mockPlannedIncomeRepo.create.mockResolvedValue({ id: 'pi-1' });
+      await expect(service.createManual(data, 'u-1')).resolves.toBeDefined();
     });
   });
 });

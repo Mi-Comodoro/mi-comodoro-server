@@ -38,6 +38,8 @@ const params = (overrides: object = {}) => ({
   ...overrides,
 });
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('GoalWithdrawalService', () => {
   let service: GoalWithdrawalService;
 
@@ -52,6 +54,7 @@ describe('GoalWithdrawalService', () => {
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
       ],
     }).compile();
     service = module.get(GoalWithdrawalService);
@@ -88,6 +91,11 @@ describe('GoalWithdrawalService', () => {
     [
       'the budget is not active',
       { id: 'b1', ownerId: 'u1', status: 'CLOSED' },
+      BadRequestException,
+    ],
+    [
+      'the budget is from a past month',
+      { id: 'b1', ownerId: 'u1', status: 'ACTIVE', month: 'Enero', year: 2020 },
       BadRequestException,
     ],
   ])('refuses when %s', async (_label, budget, error) => {

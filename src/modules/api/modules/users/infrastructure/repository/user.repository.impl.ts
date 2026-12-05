@@ -193,6 +193,14 @@ export class UserRepositoryImpl implements UserRepository {
     }
   }
 
+  async findTimezoneById(userId: string): Promise<string | null> {
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+      select: { id: true, timezone: true },
+    });
+    return user?.timezone ?? null;
+  }
+
   async updateTimezone(userId: string, timezone: string): Promise<void> {
     try {
       await this.userRepository.update(userId, { timezone });

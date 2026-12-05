@@ -85,6 +85,8 @@ const baseGoal = {
   accountId: 'acc-1',
 };
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('GoalsService', () => {
   let service: GoalsService;
 
@@ -100,6 +102,7 @@ describe('GoalsService', () => {
         { provide: 'FinancesRepository', useValue: mockFinancesRepo },
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: getDataSourceToken(), useValue: mockDataSource },
       ],
@@ -395,6 +398,25 @@ describe('GoalsService', () => {
   });
 
   describe('createContribution', () => {
+    beforeAll(() => {
+      // Solo se falsea Date: el presupuesto de los fixtures es de junio de 2026
+      jest.useFakeTimers({
+        now: new Date('2026-06-15T12:00:00Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+    });
+    afterAll(() => {
+      jest.useRealTimers();
+    });
+
     const baseDto = {
       amount: 200,
       date: '2026-06-01',
@@ -405,7 +427,12 @@ describe('GoalsService', () => {
     const arrange = (opts: { goal?: object; plans?: unknown[] } = {}) => {
       mockGoalsRepo.findByIdAndUser.mockResolvedValue(opts.goal ?? baseGoal);
       mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'fin-1' });
-      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({ id: 'budget-1' });
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({
+        id: 'budget-1',
+        status: 'ACTIVE',
+        month: 'Junio',
+        year: 2026,
+      });
       mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-savings' });
       mockManager.find.mockResolvedValue(opts.plans ?? []);
     };
@@ -714,6 +741,27 @@ describe('GoalsService', () => {
         baseGoal.name,
       );
       expect(result).toEqual(summary);
+    });
+  });
+  describe('presupuesto editable', () => {
+    // El reloj es el real (diciembre de 2026 o posterior): junio de 2026 ya es un mes pasado
+    it.each([
+      ['CLOSED', { status: 'CLOSED', month: 'Diciembre', year: 2999 }],
+      ['PLANNED', { status: 'PLANNED', month: 'Diciembre', year: 2999 }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Junio', year: 2026 }],
+    ])('createContribution rechaza un presupuesto %s', async (_label, budget) => {
+      mockGoalsRepo.findByIdAndUser.mockResolvedValue(baseGoal);
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'fin-1' });
+      mockAccountRepo.get.mockResolvedValue([{ id: 'acc-1' }]);
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(budget);
+      await expect(
+        service.createContribution('goal-1', 'user-1', {
+          amount: 200,
+          date: '2026-06-01',
+          accountId: 'acc-1',
+        } as never),
+      ).rejects.toThrow(new BadRequestException('Budget is not active'));
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 });

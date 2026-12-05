@@ -19,4 +19,5 @@ export interface UserRepository {
   searchByHandle(query: string, excludeUserId: string): Promise<UserSearchResult[]>;
   updateHandle(userId: string, handle: string): Promise<void>;
   updateTimezone(userId: string, timezone: string): Promise<void>;
+  findTimezoneById(userId: string): Promise<string | null>;
 }
