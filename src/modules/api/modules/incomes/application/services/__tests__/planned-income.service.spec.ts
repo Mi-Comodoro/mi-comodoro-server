@@ -203,6 +203,42 @@ describe('PlannedIncomeService', () => {
       date: new Date('2026-06-01'),
     };
 
+    // El ingreso y el plan se guardan en una sola transacción: el manager registra lo que se guarda
+    const saves: { entity: unknown; data: unknown }[] = [];
+    const manager = {
+      save: jest.fn().mockImplementation((entity: unknown, data: unknown) => {
+        saves.push({ entity, data });
+        return Promise.resolve(
+          Array.isArray(data)
+            ? data.map((row, index) => ({ id: `ps-${index}`, ...row }))
+            : { id: 'tx-1', ...(data as object) },
+        );
+      }),
+    };
+    const savedPlans = () =>
+      (saves.find((s) => Array.isArray(s.data))?.data ?? []) as {
+        status: string;
+        amount: number;
+      }[];
+    const savedIncome = () => saves.find((s) => !Array.isArray(s.data))?.data;
+
+    const arrange = (budget: object = activeBudget, primaryAccount: object | null = null) => {
+      mockBudgetRepo.findById.mockResolvedValue(budget);
+      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
+      mockAccountRepo.findPrimaryByUserId.mockResolvedValue(primaryAccount);
+      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
+      mockAllocationRepo.find.mockResolvedValue([
+        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
+      ]);
+    };
+
+    beforeEach(() => {
+      saves.length = 0;
+      mockDataSource.transaction.mockImplementation((work: (m: typeof manager) => unknown) =>
+        work(manager),
+      );
+    });
+
     it('lanza NotFoundException si el budget no existe', async () => {
       mockBudgetRepo.findById.mockResolvedValue(null);
       await expect(service.createUnplannedIncome(validData)).rejects.toThrow(NotFoundException);
@@ -271,14 +307,7 @@ describe('PlannedIncomeService', () => {
     });
 
     it('crea transacción y planned savings exitosamente', async () => {
-      mockBudgetRepo.findById.mockResolvedValue(activeBudget);
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
-      mockAccountRepo.findPrimaryByUserId.mockResolvedValue(null);
-      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
-      mockAllocationRepo.find.mockResolvedValue([
-        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
-      ]);
-      mockPlannedSavingRepo.saveMany.mockResolvedValue([{ id: 'ps-1' }]);
+      arrange();
 
       const result = await service.createUnplannedIncome(validData);
       expect(result.transaction).toBeDefined();
@@ -289,34 +318,18 @@ describe('PlannedIncomeService', () => {
       ['pendientes', null, 'pending'],
       ['omitidos si el ahorro del presupuesto está pausado', new Date('2026-12-02'), 'skipped'],
     ])('genera los ahorros %s', async (_label, savingsPausedAt, expectedStatus) => {
-      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, savingsPausedAt });
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
-      mockAccountRepo.findPrimaryByUserId.mockResolvedValue(null);
-      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
-      mockAllocationRepo.find.mockResolvedValue([
-        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
-      ]);
-      mockPlannedSavingRepo.saveMany.mockResolvedValue([{ id: 'ps-1' }]);
+      arrange({ ...activeBudget, savingsPausedAt });
 
       await service.createUnplannedIncome(validData);
 
-      expect(mockPlannedSavingRepo.saveMany).toHaveBeenCalledWith([
-        expect.objectContaining({ status: expectedStatus }),
-      ]);
+      expect(savedPlans()).toEqual([expect.objectContaining({ status: expectedStatus })]);
     });
 
     it('crea la transacción con los datos correctos', async () => {
-      mockBudgetRepo.findById.mockResolvedValue(activeBudget);
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
-      mockAccountRepo.findPrimaryByUserId.mockResolvedValue({ id: 'primary-acc' });
-      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
-      mockAllocationRepo.find.mockResolvedValue([
-        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
-      ]);
-      mockPlannedSavingRepo.saveMany.mockResolvedValue([{ id: 'ps-1' }]);
+      arrange(activeBudget, { id: 'primary-acc' });
 
       await service.createUnplannedIncome(validData);
-      expect(mockTransactionRepo.save).toHaveBeenCalledWith(
+      expect(savedIncome()).toEqual(
         expect.objectContaining({
           type: 'income',
           amount: 500,
@@ -329,19 +342,56 @@ describe('PlannedIncomeService', () => {
     });
 
     it('calcula el monto de savings correctamente según savingsLimit', async () => {
-      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, savingsLimit: 20 });
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-income' });
-      mockAccountRepo.findPrimaryByUserId.mockResolvedValue(null);
-      mockTransactionRepo.save.mockResolvedValue({ id: 'tx-1' });
-      mockAllocationRepo.find.mockResolvedValue([
-        { goalId: 'g-1', percentage: 100, goal: { accountId: 'acc-1' } },
-      ]);
-      mockPlannedSavingRepo.saveMany.mockResolvedValue([{ id: 'ps-1', amount: 100 }]);
+      arrange({ ...activeBudget, savingsLimit: 20 });
 
       await service.createUnplannedIncome({ ...validData, amount: 500 });
-      expect(mockPlannedSavingRepo.saveMany).toHaveBeenCalledWith(
+      expect(savedPlans()).toEqual(
         expect.arrayContaining([expect.objectContaining({ amount: 100 })]),
       );
+    });
+
+    it('reparte el ahorro entre las metas según su porcentaje', async () => {
+      arrange(activeBudget);
+      mockAllocationRepo.find.mockResolvedValue([
+        { goalId: 'g-1', percentage: 60, goal: { accountId: 'acc-1' } },
+        { goalId: 'g-2', percentage: 40, goal: { accountId: 'acc-2' } },
+      ]);
+
+      await service.createUnplannedIncome(validData);
+
+      // 30 % de 500 = 150: 90 y 60
+      expect(savedPlans().map((p) => p.amount)).toEqual([90, 60]);
+    });
+
+    it('con createSavingsPlan en false solo registra el ingreso', async () => {
+      arrange();
+
+      const result = await service.createUnplannedIncome({
+        ...validData,
+        createSavingsPlan: false,
+      });
+
+      expect(result.transaction).toBeDefined();
+      expect(result.plannedSavings).toEqual([]);
+      expect(mockTransactionRepo.save).toHaveBeenCalledTimes(1);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+      expect(mockAllocationRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('con createSavingsPlan en false un presupuesto no activo sigue rechazando el ingreso', async () => {
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, status: 'PLANNED' });
+      await expect(
+        service.createUnplannedIncome({ ...validData, createSavingsPlan: false }),
+      ).rejects.toThrow('Budget is not active');
+      expect(mockTransactionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('si el plan de ahorro no se puede generar, todo va en una sola transacción', async () => {
+      arrange();
+      mockAllocationRepo.find.mockResolvedValue([]);
+
+      await expect(service.createUnplannedIncome(validData)).rejects.toThrow(BadRequestException);
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
     });
   });
 
