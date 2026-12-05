@@ -64,6 +64,7 @@ const makeBudget = (overrides: Partial<Budget> = {}): Budget =>
 
 // ─── Private-method interface ─────────────────────────────────────────────────
 interface BudgetServicePrivate {
+  calculateSurplus(budgetId: string): Promise<number>;
   resolveMonth(month: string | undefined, currentDate: Date): string;
   resolveYear(year: string | number | undefined, currentDate: Date): number;
   resolveBudgetName(month: string, year: number, name?: string): string;
@@ -146,6 +147,28 @@ describe('BudgetService', () => {
       mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'otro' }));
       await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(NotFoundException);
       expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── calculateSurplus ──────────────────────────────────────────────────────
+  describe('calculateSurplus', () => {
+    const rows = [
+      { type: 'income', total: '5000000' },
+      { type: 'expense', total: '3000000' },
+      { type: 'savings', total: '600000' },
+      { type: 'interest', total: '17000' },
+    ];
+
+    it('el excedente excluye el ahorro separado sin aportar y el rendimiento', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '400000' }]);
+
+      await expect(priv.calculateSurplus('budget-1')).resolves.toBe(1_000_000);
+    });
+
+    it('sin ahorro pendiente el excedente es ingresos − gastos − aportado', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '0' }]);
+
+      await expect(priv.calculateSurplus('budget-1')).resolves.toBe(1_400_000);
     });
   });
 
