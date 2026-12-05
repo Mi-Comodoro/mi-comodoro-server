@@ -6,6 +6,10 @@ export interface BudgetHistoricalSummary {
   status: string;
   expectedIncome: number;
   receivedIncome: number;
+  /** Parte de receivedIncome que viene de ingresos esperados (transacción con plannedIncomeId). */
+  receivedFromPlannedIncome: number;
+  /** Parte de receivedIncome sin ingreso esperado asociado (ingresos adicionales). */
+  additionalIncome: number;
   totalExpenses: number;
   totalSavings: number;
 }

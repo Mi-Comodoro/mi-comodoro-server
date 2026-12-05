@@ -123,6 +123,8 @@ describe('BudgetRepositoryImpl', () => {
           status: 'CLOSED',
           expectedIncome: '15000',
           receivedIncome: '15000',
+          receivedFromPlannedIncome: '12000',
+          additionalIncome: '3000',
           totalExpenses: '8000',
           totalSavings: '3000',
         },
@@ -133,7 +135,18 @@ describe('BudgetRepositoryImpl', () => {
         month: 'enero',
         year: 2026,
         expectedIncome: 15000,
+        receivedIncome: 15000,
+        receivedFromPlannedIncome: 12000,
+        additionalIncome: 3000,
       });
+    });
+
+    it('devuelve 0 en el desglose cuando la consulta no trae esos campos', async () => {
+      mockRepo.query.mockResolvedValue([
+        { month: 'enero', year: '2026', status: 'ACTIVE', expectedIncome: '100' },
+      ]);
+      const [item] = await repository.findHistoricalSummaryByFinancesId('finance-1', 2026);
+      expect(item).toMatchObject({ receivedFromPlannedIncome: 0, additionalIncome: 0 });
     });
   });
 
