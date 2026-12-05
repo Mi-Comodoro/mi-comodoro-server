@@ -6,6 +6,7 @@ import { BudgetModule } from '../budgets/budget.module';
 import { CategoryModule } from '../categories/category.module';
 import { SavingsModule } from '../savings/savings.module';
 import { TransactionModule } from '../transactions/transaction.module';
+import { UsersModule } from '../users/users.module';
 import { OnboardingIncomesListener } from './application/listeners/onboarding-incomes.listener';
 import { IncomesService } from './application/services/incomes.service';
 import { PlannedIncomeService } from './application/services/planned-income.service';
@@ -24,6 +25,7 @@ import { PlannedIncomeRepositoryImpl } from './infrstructure/repositories/income
     TransactionModule, // ← provee TransactionRepository
     CategoryModule, // ← provee CategoryRepository
     forwardRef(() => BudgetModule),
+    forwardRef(() => UsersModule),
   ],
   providers: [
     IncomesService,

@@ -7,6 +7,7 @@ import { LoggerProviderService } from '@/core/providers';
 
 import { AccountRepository } from '../../../accounts/domain/repositories/account.respository';
 import { BillsEntity } from '../../../bills/infrastructure/database/bills.entity';
+import { assertBudgetEditableForUser } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { CategoryRepository } from '../../../categories/domain/repositories/category.repository';
 import { GroupMemberEntity } from '../../../groups/infrastructure/database/entities/group-member.entity';
@@ -21,6 +22,7 @@ import { TransactionRepository } from '../../../transactions/domain/repositories
 import { Transaction } from '../../../transactions/domain/transaction';
 import { lockBudgetRow } from '../../../transactions/infrastructure/budget-lock';
 import { TransactionEntity } from '../../../transactions/infrastructure/database/entities/transaction.entity';
+import { UserRepository } from '../../../users/domain/user.repository';
 import { PlannedExpense, PlannedExpenseStatus } from '../../domain/expenses';
 import { PlannedExpenseRepository } from '../../domain/repositories/expense-planned.repository';
 import { PlannedExpenseEntity } from '../../infrastructure/database/expenses-planned.entity';
@@ -41,6 +43,7 @@ export class ExpenseService {
     private readonly categoryRepository: CategoryRepository,
     @Inject('AccountRepository')
     private readonly accountRepository: AccountRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     private readonly logger: LoggerProviderService,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
@@ -92,6 +95,7 @@ export class ExpenseService {
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Budget not found');
     }
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
     await this.assertReferences(userId, dto);
 
     const plannedExpense: PlannedExpense = {
@@ -169,13 +173,11 @@ export class ExpenseService {
       throw new NotFoundException('Budget not found');
     }
 
-    if (budget.status !== 'ACTIVE') {
-      throw new BadRequestException('Budget is not active');
-    }
-
     if (budget.ownerId !== data.userId) {
       throw new NotFoundException('Budget not found');
     }
+
+    await assertBudgetEditableForUser(this.userRepository, data.userId, budget);
 
     if (data.amount < 0) {
       throw new BadRequestException('Amount must be greater than or equal to 0');
@@ -237,7 +239,7 @@ export class ExpenseService {
 
     if (!budget) throw new NotFoundException('Budget not found');
     if (budget.ownerId !== userId) throw new NotFoundException('Planned expense not found');
-    if (budget.status !== 'ACTIVE') throw new BadRequestException('Budget is not active');
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     const categoria = await this.categoryRepository.findById(plannedExpense.categoryId);
     if (!categoria) throw new NotFoundException('Category not found');
@@ -306,6 +308,8 @@ export class ExpenseService {
       throw new NotFoundException('Planned expense not found');
     }
 
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
+
     // No permitir cambiar budgetId ni status
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { budgetId, status, ...allowedUpdates } = updateData;
@@ -356,6 +360,8 @@ export class ExpenseService {
     if (budget.ownerId !== userId) {
       throw new NotFoundException('Planned expense not found');
     }
+
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     if (plannedExpense.status === 'PAID') {
       throw new BadRequestException('No se puede cancelar un gasto ya pagado');

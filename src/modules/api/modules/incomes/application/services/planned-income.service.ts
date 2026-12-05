@@ -9,12 +9,14 @@ import { TransactionEntity } from '@/modules/api/modules/transactions/infrastruc
 
 import { AccountRepository } from '../../../accounts/domain/repositories/account.respository';
 import { Budget } from '../../../budgets/domain/budget';
+import { assertBudgetEditableForUser } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { CategoryRepository } from '../../../categories/domain/repositories/category.repository';
 import { SavingAllocationRepository } from '../../../savings/domain/repositories/allocation.repository';
 import { PlannedSavingRepository } from '../../../savings/domain/repositories/planned.repository';
 import { PlannedSaving, PlannedSavingStatus } from '../../../savings/domain/savings-planned';
 import { TransactionRepository } from '../../../transactions/domain/repositories/transaction.repository';
+import { UserRepository } from '../../../users/domain/user.repository';
 import { PlannedIncome } from '../../domain/income-planned';
 import { PlannedIncomeRepository } from '../../domain/repositories/incomes-planned.repository';
 import { PlannedIncomeEntity } from '../../infrstructure/database/entities/incomes-planned.entity';
@@ -36,6 +38,7 @@ export class PlannedIncomeService {
     private readonly categoryRepository: CategoryRepository,
     @Inject('AccountRepository')
     private readonly accountRepository: AccountRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
@@ -70,7 +73,7 @@ export class PlannedIncomeService {
       `Creating manual planned income for budget: ${data.budgetId}, source: ${data.source}`,
     );
 
-    await this.assertBudgetOwner(data.budgetId, userId);
+    await this.assertBudgetOwner(data.budgetId, userId, true);
 
     if (!data.source?.trim()) {
       throw new BadRequestException('Source is required');
@@ -106,13 +109,11 @@ export class PlannedIncomeService {
       throw new NotFoundException('Budget not found');
     }
 
-    if (budget.status !== 'ACTIVE') {
-      throw new BadRequestException('Budget is not active');
-    }
-
     if (budget.ownerId !== data.userId) {
       throw new NotFoundException('Budget not found');
     }
+
+    await assertBudgetEditableForUser(this.userRepository, data.userId, budget);
 
     if (!data.source?.trim()) {
       throw new BadRequestException('Source is required');
@@ -145,7 +146,7 @@ export class PlannedIncomeService {
       throw new NotFoundException('Planned Income not Fond');
     }
 
-    const budget = await this.assertBudgetOwner(existingPlannedIncome.budgetId, userId);
+    const budget = await this.assertBudgetOwner(existingPlannedIncome.budgetId, userId, true);
 
     let plannedSavings: PlannedSaving[];
 
@@ -296,14 +297,21 @@ export class PlannedIncomeService {
       throw new NotFoundException('Planned Income not found');
     }
 
-    await this.assertBudgetOwner(plannedIncome.budgetId, userId);
+    await this.assertBudgetOwner(plannedIncome.budgetId, userId, true);
     await this.plannedIncomeRepository.delete(id);
   }
 
-  private async assertBudgetOwner(budgetId: string, userId: string): Promise<Budget> {
+  private async assertBudgetOwner(
+    budgetId: string,
+    userId: string,
+    mustBeEditable = false,
+  ): Promise<Budget> {
     const budget = await this.budgetRepository.findById(budgetId);
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Budget not found');
+    }
+    if (mustBeEditable) {
+      await assertBudgetEditableForUser(this.userRepository, userId, budget);
     }
 
     return budget;

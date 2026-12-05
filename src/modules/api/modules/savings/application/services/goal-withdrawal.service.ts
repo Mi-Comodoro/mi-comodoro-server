@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 
 import { roundMoney } from '@/common/helpers/money.helpers';
 import { LoggerProviderService } from '@/core/providers';
+import {
+  DEFAULT_BUDGET_TIMEZONE,
+  isBudgetExpired,
+} from '@/modules/api/modules/budgets/domain/budget-guards';
 import { BudgetRepository } from '@/modules/api/modules/budgets/domain/repositories/budget.repository';
 import { CategoryType } from '@/modules/api/modules/categories/domain/category';
 import { CategoryRepository } from '@/modules/api/modules/categories/domain/repositories/category.repository';
@@ -12,6 +16,7 @@ import { EMERGENCY_WITHDRAWAL_SOURCE } from '@/modules/api/modules/transactions/
 import { TransactionRepository } from '@/modules/api/modules/transactions/domain/repositories/transaction.repository';
 import { lockBudgetRow } from '@/modules/api/modules/transactions/infrastructure/budget-lock';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
+import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
 import { EMERGENCY_GOAL_REASON } from '../../domain/goal-reasons';
 import { GoalsRepository } from '../../domain/repositories/goals.repository';
@@ -57,6 +62,7 @@ export class GoalWithdrawalService {
     @Inject('BudgetRepository') private readonly budgetRepository: BudgetRepository,
     @Inject('CategoryRepository') private readonly categoryRepository: CategoryRepository,
     @Inject('TransactionRepository') private readonly transactionRepository: TransactionRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
   ) {}
 
   async withdrawFromEmergencyGoal(
@@ -82,7 +88,10 @@ export class GoalWithdrawalService {
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Presupuesto no encontrado.');
     }
-    if (budget.status !== 'ACTIVE') {
+    // Misma regla que assertBudgetEditable (ACTIVE y no vencido), conservando el mensaje de este flujo
+    const timezone =
+      (await this.userRepository.findTimezoneById(userId)) ?? DEFAULT_BUDGET_TIMEZONE;
+    if (budget.status !== 'ACTIVE' || isBudgetExpired(budget, timezone)) {
       throw new BadRequestException('El presupuesto no está activo.');
     }
 

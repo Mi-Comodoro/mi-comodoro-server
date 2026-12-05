@@ -32,6 +32,7 @@ const mockUserRepo = {
   findById: jest.fn(),
   findDistinctTimezones: jest.fn(),
   findIdsByTimezone: jest.fn(),
+  findTimezoneById: jest.fn().mockResolvedValue('America/Bogota'),
 };
 const mockDataSource = { createQueryRunner: jest.fn() };
 const mockSystemConfig = { getNumber: jest.fn().mockResolvedValue(20) };
@@ -383,7 +384,9 @@ describe('BudgetService', () => {
     const allocation = (goalId: string, percentage: number) => ({ goalId, percentage });
 
     beforeEach(() => {
-      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'u-1' }));
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', month: 'Diciembre', year: 2999 }),
+      );
       mockBudgetRepo.active.mockResolvedValue(makeBudget({ ownerId: 'u-1', status: 'ACTIVE' }));
       mockAccountRepo.get.mockResolvedValue([{ id: 'acc-1' }]);
       mockGoalsRepo.find.mockResolvedValue([goal('g1'), goal('g2'), goal('g3')]);
@@ -436,6 +439,38 @@ describe('BudgetService', () => {
 
       expect(mockBudgetRepo.active).toHaveBeenCalledWith('b-1');
       expect(result).toMatchObject({ status: 'ACTIVE' });
+    });
+
+    it('rechaza activar un presupuesto de un mes pasado, aunque cumpla los requisitos', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', status: 'PLANNED', month: 'Enero', year: 2020 }),
+      );
+
+      await expect(service.active('b-1', 'u-1')).rejects.toThrow(
+        new BadRequestException('Cannot activate a budget from a past month'),
+      );
+      expect(mockBudgetRepo.active).not.toHaveBeenCalled();
+    });
+
+    it.each(['PLANNED', 'CLOSED'] as const)(
+      'activa un %s del mes actual o futuro',
+      async (status) => {
+        mockBudgetRepo.findById.mockResolvedValue(
+          makeBudget({ ownerId: 'u-1', status, month: 'Diciembre', year: 2999 }),
+        );
+
+        await service.active('b-1', 'u-1');
+
+        expect(mockBudgetRepo.active).toHaveBeenCalledWith('b-1');
+      },
+    );
+
+    it('un mes pasado se rechaza antes de pedir el checklist', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', month: 'Enero', year: 2020 }),
+      );
+      await expect(service.active('b-1', 'u-1')).rejects.toThrow(BadRequestException);
+      expect(mockAccountRepo.get).not.toHaveBeenCalled();
     });
 
     it('no valida el checklist en activaciones internas (sin userId)', async () => {
