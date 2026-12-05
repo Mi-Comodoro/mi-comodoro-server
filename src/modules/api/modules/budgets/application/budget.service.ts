@@ -562,9 +562,17 @@ export class BudgetService {
       [budgetId],
     );
 
+    // El ahorro separado y sin aportar no es excedente: sigue pendiente de aportar a su meta
+    const [reservedRow] = await this.dataSource.query<{ total: string }[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total
+       FROM planned_savings
+       WHERE budget_id = $1 AND status = 'pending'`,
+      [budgetId],
+    );
+
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
 
-    return sum('income') - sum('savings') - sum('expense');
+    return sum('income') - sum('savings') - Number(reservedRow?.total ?? 0) - sum('expense');
   }
 
   private async transferSurplusToGoal(
