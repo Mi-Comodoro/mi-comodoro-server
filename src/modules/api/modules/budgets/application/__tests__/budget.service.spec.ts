@@ -169,6 +169,14 @@ describe('BudgetService', () => {
       await expect(priv.calculateSurplus('budget-1')).resolves.toBe(1_000_000);
     });
 
+    it('el excedente no cuenta los aportes tardíos que pagan ahorro de otro mes', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '0' }]);
+
+      await priv.calculateSurplus('budget-1');
+
+      expect(mockDataSource.query.mock.calls[0][0]).toContain('carried_from_budget_id IS NULL');
+    });
+
     it('sin ahorro pendiente el excedente es ingresos − gastos − aportado', async () => {
       mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '0' }]);
 

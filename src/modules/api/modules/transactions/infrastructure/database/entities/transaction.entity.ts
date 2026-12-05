@@ -125,6 +125,10 @@ export class TransactionEntity implements Transaction {
   @Column({ name: 'planned_saving_id', type: 'uuid', nullable: true })
   plannedSavingId?: string;
 
+  /** Aporte tardío: presupuesto (ya cerrado) cuyo ahorro separado se está aportando. No cuenta en el Disponible de este presupuesto. */
+  @Column({ name: 'carried_from_budget_id', type: 'uuid', nullable: true })
+  carriedFromBudgetId?: string;
+
   @ManyToOne(() => PlannedIncomeEntity, { nullable: true })
   @JoinColumn({ name: 'planned_income_id' })
   plannedIncome?: PlannedIncomeEntity;

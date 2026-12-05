@@ -67,6 +67,29 @@ export class PlannedSavingController {
     return await this.plannedSavingService.markAsDone(id, user.userId);
   }
 
+  @Patch(':id/late-contribution')
+  @ApiOperation({
+    summary:
+      'Aporte tardío: completa el ahorro separado de un presupuesto cerrado, registrado en el presupuesto activo',
+  })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    description: 'UUID del ahorro planificado de un presupuesto cerrado',
+  })
+  @ApiOkResponse({
+    description: 'Aporte registrado en el presupuesto activo; el plan queda completado',
+  })
+  @ApiErrorResponse(HttpStatus.UNAUTHORIZED, 'No autorizado')
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Ahorro planificado no encontrado')
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'El plan ya está completo, el mes sigue abierto o no hay presupuesto activo',
+  )
+  async lateContribution(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return await this.plannedSavingService.contributeLate(id, user.userId);
+  }
+
   @Patch(':id/goal')
   @ApiOperation({ summary: 'Asignar una meta de ahorro a un ahorro planificado sin meta' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del ahorro planificado' })
