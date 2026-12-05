@@ -501,7 +501,7 @@ describe('PlannedSavingService', () => {
       mockBudgetRepo.findById.mockResolvedValue(makeBudget({ id: 'closed-1', status: 'ACTIVE' }));
 
       await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
-        'Este ahorro es de un mes que sigue abierto',
+        'Este ahorro es de un mes abierto: aporta desde el presupuesto de ese mes.',
       );
     });
 
@@ -511,7 +511,7 @@ describe('PlannedSavingService', () => {
       mockBudgetRepo.findDefaultActiveByOwnerId.mockResolvedValue(null);
 
       await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
-        'No tienes un presupuesto activo este mes para registrar el aporte.',
+        'No tienes un presupuesto activo este mes. Crea o activa uno para registrar el aporte.',
       );
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
@@ -523,7 +523,7 @@ describe('PlannedSavingService', () => {
       mockBudgetRepo.findById.mockResolvedValue(closedBudget());
 
       await expect(service.contributeLate('ps-2', 'user-1')).rejects.toThrow(
-        'Este ahorro no está pendiente de aportar.',
+        'Este ahorro no tiene aportes pendientes.',
       );
     });
   });

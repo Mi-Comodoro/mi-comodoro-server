@@ -202,18 +202,18 @@ export class PlannedSavingService {
       throw new BadRequestException(PLAN_COMPLETE_MESSAGE);
     }
     if (savingPlanned.status !== PlannedSavingStatus.PENDING) {
-      throw new BadRequestException('Este ahorro no está pendiente de aportar.');
+      throw new BadRequestException('Este ahorro no tiene aportes pendientes.');
     }
     if (origin.status !== 'CLOSED') {
       throw new BadRequestException(
-        'Este ahorro es de un mes que sigue abierto: apórtalo desde su presupuesto.',
+        'Este ahorro es de un mes abierto: aporta desde el presupuesto de ese mes.',
       );
     }
 
     const target = await this.budgetRepository.findDefaultActiveByOwnerId(userId);
     if (!target) {
       throw new BadRequestException(
-        'No tienes un presupuesto activo este mes para registrar el aporte.',
+        'No tienes un presupuesto activo este mes. Crea o activa uno para registrar el aporte.',
       );
     }
     await assertBudgetEditableForUser(this.userRepository, userId, target);
