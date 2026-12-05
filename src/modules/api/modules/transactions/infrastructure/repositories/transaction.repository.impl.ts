@@ -5,7 +5,6 @@ import {
   Between,
   EntityManager,
   FindOptionsWhere,
-  In,
   IsNull,
   LessThanOrEqual,
   MoreThanOrEqual,
@@ -78,7 +77,8 @@ export class TransactionRepositoryImpl implements TransactionRepository {
 
     const where: FindOptionsWhere<TransactionEntity> = { budgetId, nulledAt: IsNull() };
 
-    if (type) where.type = type === 'savings' ? In(['savings', 'interest']) : type;
+    // «savings» son solo los aportes; el rendimiento («interest») se pide con su propio tipo
+    if (type) where.type = type;
     if (categoryId) where.categoryId = categoryId;
     if (dateFrom || dateTo) {
       where.transactionDate =
