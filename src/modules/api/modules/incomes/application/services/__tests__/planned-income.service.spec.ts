@@ -32,6 +32,7 @@ const mockTransactionRepo = {
 
 const mockCategoryRepo = {
   findByType: jest.fn(),
+  findById: jest.fn(),
 };
 
 const mockAccountRepo = {
@@ -323,6 +324,41 @@ describe('PlannedIncomeService', () => {
       await service.createUnplannedIncome(validData);
 
       expect(savedPlans()).toEqual([expect.objectContaining({ status: expectedStatus })]);
+    });
+
+    it('guarda la categoría y la descripción que trae el ingreso', async () => {
+      arrange();
+      mockCategoryRepo.findById.mockResolvedValue({ id: 'cat-custom' });
+
+      await service.createUnplannedIncome({
+        ...validData,
+        categoryId: 'cat-custom',
+        description: '  Pago de un cliente ',
+      });
+
+      expect(mockCategoryRepo.findById).toHaveBeenCalledWith('cat-custom');
+      expect(savedIncome()).toEqual(
+        expect.objectContaining({ categoryId: 'cat-custom', description: 'Pago de un cliente' }),
+      );
+    });
+
+    it('sin categoría usa la de ingresos por defecto', async () => {
+      arrange();
+
+      await service.createUnplannedIncome(validData);
+
+      expect(mockCategoryRepo.findById).not.toHaveBeenCalled();
+      expect(savedIncome()).toEqual(expect.objectContaining({ categoryId: 'cat-income' }));
+    });
+
+    it('si la categoría no existe rechaza el ingreso y no guarda nada', async () => {
+      arrange();
+      mockCategoryRepo.findById.mockResolvedValue(null);
+
+      await expect(
+        service.createUnplannedIncome({ ...validData, categoryId: 'cat-missing' }),
+      ).rejects.toThrow('Category not found');
+      expect(saves).toHaveLength(0);
     });
 
     it('crea la transacción con los datos correctos', async () => {

@@ -251,6 +251,25 @@ export class CreateUnplannedIncomeDto {
   @IsOptional()
   @IsBoolean()
   createSavingsPlan?: boolean;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'uuid',
+    description:
+      'UUID de la categoría del ingreso. Si falta se usa la categoría de ingresos por defecto',
+  })
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    example: 'Pago de un cliente',
+    description: 'Descripción adicional',
+  })
+  @IsOptional()
+  @IsString()
+  description?: string;
 }
 export class CreateManualPlannedIncomeDto {
   @ApiProperty({
