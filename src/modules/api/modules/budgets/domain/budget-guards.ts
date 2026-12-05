@@ -90,3 +90,13 @@ export async function assertBudgetEditableForUser(
   const timezone = (await users.findTimezoneById(userId)) ?? DEFAULT_BUDGET_TIMEZONE;
   assertBudgetEditable(budget, timezone, now);
 }
+
+/**
+ * Para lo que sigue permitido con el presupuesto PLANNED (por ejemplo la distribución de ahorro de la
+ * lista de activación): solo rechaza el presupuesto CLOSED con `Budget is not active`.
+ */
+export function assertBudgetNotClosed(budget: Pick<Budget, 'status'>): void {
+  if (budget.status === 'CLOSED') {
+    throw new BadRequestException('Budget is not active');
+  }
+}

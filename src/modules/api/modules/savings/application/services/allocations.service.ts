@@ -2,6 +2,8 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 
 import { LoggerProviderService } from '@/core/providers';
 
+import { Budget } from '../../../budgets/domain/budget';
+import { assertBudgetNotClosed } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { SavingAllocationRepository } from '../../domain/repositories/allocation.repository';
 import { GoalsRepository } from '../../domain/repositories/goals.repository';
@@ -22,7 +24,7 @@ export class SavingAllocationService {
   ) {}
   async create(userId: string, data: SavingAllocation): Promise<SavingAllocation> {
     this.logger.info(this.context, 'Creando asignación de ahorro');
-    await this.assertBudgetOwner(userId, data.budgetId);
+    assertBudgetNotClosed(await this.assertBudgetOwner(userId, data.budgetId));
     await this.assertGoalsOwner(userId, [data.goalId]);
     return await this.allocationRepository.create(data);
   }
@@ -40,7 +42,7 @@ export class SavingAllocationService {
   ): Promise<SavingAllocation[]> {
     this.logger.info(this.context, `Reemplazando distribución de ahorro para budget ${budgetId}`);
 
-    await this.assertBudgetOwner(userId, budgetId);
+    assertBudgetNotClosed(await this.assertBudgetOwner(userId, budgetId));
     await this.assertGoalsOwner(
       userId,
       distributions.map((d) => d.goalId),
@@ -73,7 +75,7 @@ export class SavingAllocationService {
   }
 
   /** Lo ajeno responde igual que lo inexistente: no confirma que el identificador exista */
-  private async assertBudgetOwner(userId: string, budgetId: string): Promise<void> {
+  private async assertBudgetOwner(userId: string, budgetId: string): Promise<Budget> {
     const budget = await this.budgetRepository.findById(budgetId);
     if (!budget || budget.ownerId !== userId) {
       this.logger.warn(
@@ -82,6 +84,7 @@ export class SavingAllocationService {
       );
       throw new NotFoundException('Presupuesto no encontrado');
     }
+    return budget;
   }
 
   private async assertGoalsOwner(userId: string, goalIds: string[]): Promise<void> {

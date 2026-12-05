@@ -76,6 +76,43 @@ describe('SavingAllocationService', () => {
     });
   });
 
+  // ─── presupuesto cerrado ───────────────────────────────────────────────────
+  describe('closed budget', () => {
+    beforeEach(() => {
+      mockBudgetRepo.findById.mockResolvedValue({
+        id: 'budget-1',
+        ownerId: 'user-1',
+        status: 'CLOSED',
+      });
+    });
+
+    it('does not create an allocation', async () => {
+      const data = { goalId: 'goal-1', percentage: 50, budgetId: 'budget-1' } as never;
+
+      await expect(service.create('user-1', data)).rejects.toThrow('Budget is not active');
+      expect(mockAllocationRepo.create).not.toHaveBeenCalled();
+    });
+
+    it('does not replace the distribution', async () => {
+      await expect(
+        service.replace('user-1', 'budget-1', [{ goalId: 'goal-1', percentage: 100 }]),
+      ).rejects.toThrow('Budget is not active');
+      expect(mockAllocationRepo.replaceForBudget).not.toHaveBeenCalled();
+    });
+
+    it.each(['PLANNED', 'ACTIVE'])(
+      'still replaces the distribution on a %s budget',
+      async (status) => {
+        mockBudgetRepo.findById.mockResolvedValue({ id: 'budget-1', ownerId: 'user-1', status });
+        mockAllocationRepo.replaceForBudget.mockResolvedValue([]);
+
+        await service.replace('user-1', 'budget-1', [{ goalId: 'goal-1', percentage: 100 }]);
+
+        expect(mockAllocationRepo.replaceForBudget).toHaveBeenCalled();
+      },
+    );
+  });
+
   // ─── find ──────────────────────────────────────────────────────────────────
   describe('find', () => {
     it('returns allocations for a given budget', async () => {
