@@ -8,6 +8,8 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
+import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountsPayableService } from '@/modules/api/modules/accounts-payable/application/accounts-payable.service';
 import { AccountsReceivableService } from '@/modules/api/modules/accounts-receivable/application/accounts-receivable.service';
@@ -245,7 +247,7 @@ export class GroupsService {
       groupId,
       description: dto.description,
       amount: dto.amount,
-      dueDate: new Date(dto.dueDate),
+      dueDate: parseDateOnly(dto.dueDate),
       responsibleUserId: dto.responsibleUserId,
       status: 'planned',
     });
@@ -266,7 +268,7 @@ export class GroupsService {
     return this.expenseRepository.update(expenseId, {
       ...(dto.description && { description: dto.description }),
       ...(dto.amount !== undefined && { amount: dto.amount }),
-      ...(dto.dueDate && { dueDate: new Date(dto.dueDate) }),
+      ...(dto.dueDate && { dueDate: parseDateOnly(dto.dueDate) }),
       ...(dto.responsibleUserId && { responsibleUserId: dto.responsibleUserId }),
     });
   }
@@ -532,6 +534,15 @@ export class GroupsService {
       return { accepted: false };
     }
 
+    // Antes de activar la membresía: el presupuesto indicado debe ser de quien responde
+    if (dto.budgetId && dto.action !== 'accept_no_budget') {
+      const owned = await this.dataSource.query<{ id: string }[]>(
+        `SELECT id FROM budgets WHERE id = $1 AND owner_id = $2 AND nulled_at IS NULL`,
+        [dto.budgetId, responderId],
+      );
+      if (!owned?.length) throw new NotFoundException('Presupuesto no encontrado');
+    }
+
     // Activate membership only if still pending (idempotent — first attempt may have activated already)
     if (member.memberStatus === 'invited') {
       await this.dataSource.query(
@@ -555,8 +566,12 @@ export class GroupsService {
       );
 
       const organizerAmount = Number(inviteNotification[0]?.payload?.organizerPlannedAmount ?? 0);
-      const amount =
-        dto.action === 'accept_full' ? organizerAmount : Math.round(organizerAmount / 2);
+      let amount = organizerAmount;
+      if (dto.action === 'accept_half') {
+        const strategy = await findUserMoneyStrategy(this.dataSource, responderId);
+        // La primera parte es la de quien organiza: se queda el centavo sobrante
+        amount = strategy.allocate(organizerAmount, [1, 1])[1];
+      }
 
       if (amount > 0) {
         // Resolve budget — accept ACTIVE or PLANNED (getDefaultBudget only finds ACTIVE+isDefault)

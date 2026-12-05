@@ -139,7 +139,7 @@ export class PlannedSavingRepositoryImpl implements PlannedSavingRepository {
       .where('budget.ownerId = :userId', { userId })
       .andWhere('ps.status = :status', { status: PlannedSavingStatus.COMPLETED })
       .andWhere('ps.completed_at >= :since', { since })
-      .select(['ps.amount', 'ps.completed_at'])
+      .select(['ps.amount', 'ps.completedAt'])
       .getMany();
 
     const grouped = new Map<string, number>();

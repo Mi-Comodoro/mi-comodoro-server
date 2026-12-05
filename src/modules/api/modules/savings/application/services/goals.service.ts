@@ -8,8 +8,10 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountRepository } from '@/modules/api/modules/accounts/domain/repositories/account.respository';
+import { assertBudgetEditableForUser } from '@/modules/api/modules/budgets/domain/budget-guards';
 import { BudgetRepository } from '@/modules/api/modules/budgets/domain/repositories/budget.repository';
 import { CategoryType } from '@/modules/api/modules/categories/domain/category';
 import { CategoryRepository } from '@/modules/api/modules/categories/domain/repositories/category.repository';
@@ -19,6 +21,7 @@ import { TransactionRepository } from '@/modules/api/modules/transactions/domain
 import { GoalSummary } from '@/modules/api/modules/transactions/domain/repositories/transaction.repository';
 import { lockBudgetRow } from '@/modules/api/modules/transactions/infrastructure/budget-lock';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
+import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
 import { GoalHistory } from '../../domain/goal-history';
 import { GoalHistoryRepository } from '../../domain/repositories/goal-history.repository';
@@ -46,11 +49,19 @@ export class GoalsService {
     @Inject('FinancesRepository') private financesRepository: FinancesRepository,
     @Inject('TransactionRepository') private transactionRepository: TransactionRepository,
     @Inject('CategoryRepository') private categoryRepository: CategoryRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     private readonly logger: LoggerProviderService,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
   async create(data: SavingGoal): Promise<SavingGoal> {
     this.logger.info(this.context, 'Creating saving goals');
+    if (data.accountId) {
+      const account =
+        data.userId && (await this.accountRepository.findByIdAndUser(data.accountId, data.userId));
+      if (!account) {
+        throw new BadRequestException(`Account ${data.accountId} not found or not yours`);
+      }
+    }
     return await this.goalsRepository.create(data);
   }
 
@@ -246,6 +257,7 @@ export class GoalsService {
     if (!budget) {
       throw new NotFoundException(`No budget found for ${budgetMonth}/${budgetYear}`);
     }
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     // La categoría se resuelve antes de bloquear nada: sin ella el aporte no restaría del Disponible
     const savingsCategory = await this.categoryRepository.findByType(CategoryType.SAVINGS);
@@ -261,12 +273,7 @@ export class GoalsService {
     return await this.dataSource.transaction(async (manager) => {
       await lockBudgetRow(manager, budgetId);
 
-      // 4.1 El aporte no puede superar el saldo disponible del presupuesto.
-      //     Los intereses (tipo 'interest') no suman ni restan al saldo.
-      const totals = await this.transactionRepository.getBudgetTotals(budgetId, manager);
-      assertSufficientBalance(totals, dto.amount);
-
-      // 4.2 Ahorro planificado pendiente más antiguo de esta meta en el mes:
+      // 4.1 Ahorro planificado pendiente más antiguo de esta meta en el mes:
       //     - si el aporte lo cubre (monto >= plan), ese plan se completa (no se duplica el ahorro)
       //     - si es parcial, se crea la fila completada y el plan queda pendiente solo por el resto,
       //       así el objetivo del mes no se infla
@@ -276,6 +283,13 @@ export class GoalsService {
         take: 1,
       });
       const pendingPlanAmount = Number(pendingPlan?.amount ?? 0);
+
+      // 4.2 El aporte no puede superar el saldo disponible del presupuesto. La parte que cubre el
+      //     plan pendiente ya está separada (fuera del Disponible): solo el exceso debe caber.
+      //     Los intereses (tipo 'interest') no suman ni restan al saldo.
+      const totals = await this.transactionRepository.getBudgetTotals(budgetId, manager);
+      assertSufficientBalance(totals, dto.amount, Math.min(dto.amount, pendingPlanAmount));
+
       const coveredPlan = pendingPlan && dto.amount >= pendingPlanAmount ? pendingPlan : undefined;
       const partialPlan = pendingPlan && !coveredPlan ? pendingPlan : undefined;
 
@@ -288,7 +302,7 @@ export class GoalsService {
           budgetId,
           accountId: originAccountId,
           amount: dto.amount,
-          date: new Date(dto.date),
+          date: parseDateOnly(dto.date),
           status: PlannedSavingStatus.COMPLETED,
           completedAt: new Date(),
         }),
@@ -309,7 +323,7 @@ export class GoalsService {
         categoryId: savingsCategory.id,
         accountId: goal.accountId ?? undefined,
         toAccountId: goal.accountId ?? undefined,
-        transactionDate: new Date(dto.date),
+        transactionDate: parseDateOnly(dto.date),
         savingGoalId: goalId,
       });
 
@@ -380,7 +394,7 @@ export class GoalsService {
       budgetId: budget.id,
       categoryId: category.id,
       accountId: goal.accountId ?? undefined,
-      transactionDate: new Date(date),
+      transactionDate: parseDateOnly(date),
       savingGoalId: goalId,
     });
 

@@ -10,6 +10,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { toZonedTime } from 'date-fns-tz';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 
+import { roundMoney } from '@/common/helpers/money.helpers';
 import { SystemConfigService } from '@/core/modules/system-config/system-config.service';
 import { LoggerProviderService } from '@/core/providers';
 import { CategoryType } from '@/modules/api/modules/categories/domain/category';
@@ -26,7 +27,13 @@ import { PlannedExpenseRepository } from '../../expenses/domain/repositories/exp
 import { FinancesRepository } from '../../finances/domain/repositories/finances.repository';
 import { PlannedIncomeRepository } from '../../incomes/domain/repositories/incomes-planned.repository';
 import { SavingAllocationRepository } from '../../savings/domain/repositories/allocation.repository';
-import { Budget, BudgetStatus } from '../domain/budget';
+import { Budget, BudgetStatus, CustomBucketItem } from '../domain/budget';
+import {
+  BUDGET_MONTH_NAMES,
+  budgetMonthNumber,
+  DEFAULT_BUDGET_TIMEZONE,
+  isBudgetExpired,
+} from '../domain/budget-guards';
 import {
   BudgetHistoricalSummary,
   BudgetRepository,
@@ -41,25 +48,20 @@ type CreateBudgetInput = {
   mode: 'empty' | 'clone';
   sourceBudgetId?: string;
   name?: string;
+  /** Solo mode=empty; si faltan, BALANCED con 50/30 y el ahorro por defecto. */
+  strategy?: 'BALANCED' | 'CUSTOM';
+  needsLimit?: number;
+  wantsLimit?: number;
+  savingsLimit?: number;
+  customBuckets?: CustomBucketItem[];
+  /** Al duplicar a petición de la persona: el destino solo puede ser el mes siguiente al del origen. */
+  requireNextMonth?: boolean;
 };
 
 @Injectable()
 export class BudgetService {
   private readonly context: string = BudgetService.name;
-  private readonly monthNames = [
-    'Enero',
-    'Febrero',
-    'Marzo',
-    'Abril',
-    'Mayo',
-    'Junio',
-    'Julio',
-    'Agosto',
-    'Septiembre',
-    'Octubre',
-    'Noviembre',
-    'Diciembre',
-  ];
+  private readonly monthNames = BUDGET_MONTH_NAMES;
 
   constructor(
     private readonly logger: LoggerProviderService,
@@ -97,16 +99,26 @@ export class BudgetService {
       throw new ConflictException('Budget already exists for the selected month and year');
     }
 
+    const overrides = this.resolveEmptyBudgetOverrides(input);
+
     const sourceBudget =
       input.mode === 'clone'
         ? await this.resolveSourceBudget(finances.id, month, year, input.sourceBudgetId)
         : null;
 
+    if (input.requireNextMonth && sourceBudget) {
+      this.assertNextMonthOf(sourceBudget, month, year);
+    }
+
     const budgetToCreate = sourceBudget
       ? this.buildBudgetFromSource(sourceBudget, input.userId, finances.id, month, year, input.name)
-      : await this.buildEmptyBudget(input.userId, finances.id, month, year, input.name);
+      : await this.buildEmptyBudget(input.userId, finances.id, month, year, input.name, overrides);
 
-    const createdBudget = await this.budgetRepository.save(budgetToCreate);
+    // La moneda es la del perfil de la persona, también al clonar un presupuesto anterior
+    const createdBudget = await this.budgetRepository.save({
+      ...budgetToCreate,
+      currency: finances.currency,
+    });
 
     if (sourceBudget) {
       await this.cloneMonthlyConfiguration(
@@ -115,9 +127,40 @@ export class BudgetService {
         month,
         year,
       );
+    } else {
+      await this.seedPlannedIncomesFromSources(createdBudget, input.userId, month, year);
     }
 
     return createdBudget;
+  }
+
+  /**
+   * Un presupuesto vacío nace con los ingresos esperados de las fuentes activas que el usuario
+   * definió en el onboarding. Si no hay fuentes queda sin ingresos; un fallo no impide crearlo.
+   */
+  private async seedPlannedIncomesFromSources(
+    budget: Budget,
+    userId: string,
+    month: string,
+    year: number,
+  ): Promise<void> {
+    const monthIndex = this.monthNames.findIndex(
+      (name) => name.toLowerCase() === month.toLowerCase(),
+    );
+    try {
+      await this.plannedIncomeRepository.generateFromActiveSources(
+        budget.id as string,
+        userId,
+        year,
+        monthIndex,
+        budget.currency,
+      );
+    } catch (err) {
+      this.logger.error(
+        this.context,
+        `No se pudieron generar los ingresos esperados del presupuesto ${budget.id}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async getCurrentBudgetByFinancesId(
@@ -208,9 +251,7 @@ export class BudgetService {
       ...item,
       status: item.status as BudgetStatus,
       savingsRate:
-        item.receivedIncome > 0
-          ? Number(((item.totalSavings / item.receivedIncome) * 100).toFixed(2))
-          : 0,
+        item.receivedIncome > 0 ? roundMoney((item.totalSavings / item.receivedIncome) * 100) : 0,
     }));
   }
   async getBudgetById(budgetId: string, userId?: string): Promise<Budget> {
@@ -238,18 +279,37 @@ export class BudgetService {
 
   async deleteBudget(budgetId: string, userId?: string): Promise<void> {
     this.logger.info(this.context, `Soft deleting budget ${budgetId}`);
-    if (userId) {
-      await this.assertBudgetOwner(budgetId, userId);
-    } else {
-      await this.getBudgetOrThrow(budgetId);
+    const budget = userId
+      ? await this.assertBudgetOwner(budgetId, userId)
+      : await this.getBudgetOrThrow(budgetId);
+
+    // Solo se elimina un presupuesto sin activar y sin movimientos: lo demás es historial
+    const [movements] = await this.dataSource.query<{ total: string }[]>(
+      `SELECT COUNT(*) AS total FROM transactions WHERE budget_id = $1 AND nulled_at IS NULL`,
+      [budgetId],
+    );
+    if (Number(movements?.total ?? 0) > 0) {
+      throw new BadRequestException(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
     }
+    if (budget.status !== 'PLANNED') {
+      throw new BadRequestException('No puedes eliminar este presupuesto porque ya lo activaste.');
+    }
+
     await this.budgetRepository.softDelete(budgetId);
   }
 
   async active(budgetId: string, userId?: string) {
     this.logger.info(this.context, `Getting budget by ID: ${budgetId}`);
     if (userId) {
-      await this.assertBudgetOwner(budgetId, userId);
+      const budget = await this.assertBudgetOwner(budgetId, userId);
+      // Un mes pasado no se activa (PLANNED y CLOSED sí pueden); misma regla de mes que assertBudgetEditable
+      const timezone =
+        (await this.userRepository.findTimezoneById(userId)) ?? DEFAULT_BUDGET_TIMEZONE;
+      if (isBudgetExpired(budget, timezone)) {
+        throw new BadRequestException('Cannot activate a budget from a past month');
+      }
       // Solo el endpoint de usuario exige el checklist; las activaciones internas no pasan userId
       await this.assertCanActivate(budgetId, userId);
     } else {
@@ -318,18 +378,21 @@ export class BudgetService {
   @Cron('0 * * * *')
   async processMonthlyClosures(): Promise<void> {
     this.logger.info(this.context, 'Verificando cierres de presupuesto mensuales por zona horaria');
-    const users = await this.userRepository.findAll();
-    for (const user of users) {
-      const local = toZonedTime(new Date(), user.timezone ?? 'America/Bogota');
+    // Solo se cargan los usuarios de las zonas horarias que están ahora en el primer día del mes
+    const timezones = await this.userRepository.findDistinctTimezones();
+    for (const timezone of timezones) {
+      const local = toZonedTime(new Date(), timezone);
       const isStartOfDay = local.getHours() === 0 && local.getMinutes() < 5;
-      const isEndOfMonth = local.getDate() === 1;
-      if (isStartOfDay && isEndOfMonth) {
+      const isFirstOfMonth = local.getDate() === 1;
+      if (!isStartOfDay || !isFirstOfMonth) continue;
+      const userIds = await this.userRepository.findIdsByTimezone(timezone);
+      for (const userId of userIds) {
         try {
-          await this.autoClose(user.id, user.timezone ?? 'America/Bogota');
+          await this.autoClose(userId, timezone);
         } catch (err) {
           this.logger.error(
             this.context,
-            `Error en cierre automático para usuario ${user.id}: ${(err as Error).message}`,
+            `Error en cierre automático para usuario ${userId}: ${(err as Error).message}`,
           );
         }
       }
@@ -346,17 +409,22 @@ export class BudgetService {
       `Ejecutando cierre automático de presupuestos para usuario ${userId}: ${currentYear}-${currentMonth}`,
     );
 
-    const expired = await this.budgetRepository.findActiveExpired(currentYear, currentMonth);
-    const userExpired = expired.filter((b) => b.ownerId === userId);
+    const userExpired = await this.budgetRepository.findActiveExpired(
+      currentYear,
+      currentMonth,
+      userId,
+    );
 
     this.logger.info(
       this.context,
       `Presupuestos expirados encontrados para usuario ${userId}: ${userExpired.length}`,
     );
 
+    const closedBudgets: Budget[] = [];
     for (const budget of userExpired) {
       try {
         await this.budgetRepository.close(budget.id as string);
+        closedBudgets.push(budget);
         this.logger.info(
           this.context,
           `Presupuesto ${budget.id} cerrado automáticamente para usuario ${userId}`,
@@ -367,6 +435,55 @@ export class BudgetService {
           `Error cerrando presupuesto ${budget.id}: ${(err as Error).message}`,
         );
       }
+    }
+
+    await this.createNextBudgetAfterClose(userId, closedBudgets, currentMonth, currentYear);
+  }
+
+  /**
+   * Tras el cierre automático deja listo el presupuesto del mes en curso: PLANNED y clonado del
+   * más reciente de los cerrados. Nunca lo activa y nunca propaga errores al cierre.
+   */
+  private async createNextBudgetAfterClose(
+    userId: string,
+    closedBudgets: Budget[],
+    currentMonth: number,
+    currentYear: number,
+  ): Promise<void> {
+    // findActiveExpired ya filtra por dueño (y devuelve filas crudas en snake_case: no hay ownerId)
+    // y aquí solo llegan los que de verdad se cerraron en esta ejecución
+    if (!closedBudgets.length) return;
+
+    const monthIndex = (budget: Budget) =>
+      this.monthNames.findIndex((name) => name.toLowerCase() === budget.month.toLowerCase());
+    const latest = [...closedBudgets].sort(
+      (left, right) => right.year - left.year || monthIndex(right) - monthIndex(left),
+    )[0];
+
+    try {
+      const created = await this.createMonthlyBudget({
+        userId,
+        month: currentMonth,
+        year: currentYear,
+        mode: 'clone',
+        sourceBudgetId: latest.id,
+      });
+      this.logger.info(
+        this.context,
+        `Presupuesto ${created.id} (${currentYear}-${currentMonth}) creado como PLANNED a partir del ${latest.id} para usuario ${userId}`,
+      );
+    } catch (err) {
+      if (err instanceof ConflictException) {
+        this.logger.info(
+          this.context,
+          `Ya existe presupuesto de ${currentYear}-${currentMonth} para usuario ${userId}; no se crea otro`,
+        );
+        return;
+      }
+      this.logger.error(
+        this.context,
+        `Error creando el presupuesto de ${currentYear}-${currentMonth} para usuario ${userId} tras el cierre de ${latest.id}: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -484,14 +601,22 @@ export class BudgetService {
     const rows = await this.dataSource.query<{ type: string; total: string }[]>(
       `SELECT type, COALESCE(SUM(amount), 0) AS total
        FROM transactions
-       WHERE budget_id = $1 AND nulled_at IS NULL
+       WHERE budget_id = $1 AND nulled_at IS NULL AND carried_from_budget_id IS NULL
        GROUP BY type`,
+      [budgetId],
+    );
+
+    // El ahorro separado y sin aportar no es excedente: sigue pendiente de aportar a su meta
+    const [reservedRow] = await this.dataSource.query<{ total: string }[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total
+       FROM planned_savings
+       WHERE budget_id = $1 AND status = 'pending'`,
       [budgetId],
     );
 
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
 
-    return sum('income') - sum('savings') - sum('expense');
+    return sum('income') - sum('savings') - Number(reservedRow?.total ?? 0) - sum('expense');
   }
 
   private async transferSurplusToGoal(
@@ -543,6 +668,22 @@ export class BudgetService {
       savingGoalId: goalId,
     });
   }
+  /**
+   * «Mes siguiente al origen»: mes del origen + 1; tras diciembre, enero del año siguiente.
+   * Solo aplica al duplicado pedido por la persona: el cierre automático clona al mes en curso
+   * y no pasa por aquí.
+   */
+  private assertNextMonthOf(source: Budget, month: string, year: number): void {
+    const sourceMonth = budgetMonthNumber(source.month);
+    const targetMonth = budgetMonthNumber(month);
+    if (!sourceMonth || !targetMonth) return;
+    if (year * 12 + targetMonth !== source.year * 12 + sourceMonth + 1) {
+      throw new BadRequestException(
+        'A budget can only be duplicated to the month after the source budget',
+      );
+    }
+  }
+
   private async resolveSourceBudget(
     financesId: string,
     month: string,
@@ -552,14 +693,9 @@ export class BudgetService {
     if (sourceBudgetId) {
       const sourceBudget = await this.budgetRepository.findById(sourceBudgetId);
 
-      if (!sourceBudget) {
-        return null;
-      }
-
-      if (sourceBudget.financesId !== financesId) {
-        throw new BadRequestException(
-          'Source budget does not belong to the authenticated finances',
-        );
+      // Inexistente y ajeno responden igual: no se revela si el presupuesto existe.
+      if (!sourceBudget || sourceBudget.financesId !== financesId) {
+        throw new NotFoundException('Budget not found');
       }
 
       return sourceBudget;
@@ -591,12 +727,57 @@ export class BudgetService {
     }
   }
 
+  /**
+   * Estrategia, límites y buckets pedidos al crear. Solo valen con mode=empty (al duplicar se
+   * rechazan) y deben ser coherentes: los límites (más los buckets en CUSTOM) suman 100 y los
+   * buckets solo existen con la estrategia CUSTOM.
+   */
+  private resolveEmptyBudgetOverrides(input: CreateBudgetInput): Partial<Budget> {
+    const { strategy, needsLimit, wantsLimit, savingsLimit, customBuckets } = input;
+    const provided = [needsLimit, wantsLimit, savingsLimit].filter(
+      (value) => value !== undefined,
+    ).length;
+    const buckets = customBuckets ?? [];
+    if (strategy === undefined && provided === 0 && buckets.length === 0) return {};
+
+    if (input.mode !== 'empty') {
+      throw new BadRequestException(
+        'Strategy, limits and custom buckets can only be set when creating an empty budget',
+      );
+    }
+
+    const resolvedStrategy = strategy ?? 'BALANCED';
+    if (resolvedStrategy === 'BALANCED' && buckets.length > 0) {
+      throw new BadRequestException('Custom buckets require the CUSTOM strategy');
+    }
+    if (provided > 0 && provided < 3) {
+      throw new BadRequestException('Budget limits must add up to 100');
+    }
+    if (provided === 3) {
+      const total =
+        (needsLimit as number) +
+        (wantsLimit as number) +
+        (savingsLimit as number) +
+        buckets.reduce((sum, bucket) => sum + bucket.percentage, 0);
+      if (Math.round(total * 100) !== 10000) {
+        throw new BadRequestException('Budget limits must add up to 100');
+      }
+    }
+
+    return {
+      strategy: resolvedStrategy,
+      ...(provided === 3 ? { needsLimit, wantsLimit, savingsLimit } : {}),
+      ...(resolvedStrategy === 'CUSTOM' ? { customBuckets: buckets } : {}),
+    };
+  }
+
   private async buildEmptyBudget(
     userId: string,
     financesId: string,
     month: string,
     year: number,
     name?: string,
+    overrides: Partial<Budget> = {},
   ): Promise<Partial<Budget>> {
     const savingsLimit = await this.systemConfigService.getNumber('savings_default_pct', 20);
     return {
@@ -612,6 +793,7 @@ export class BudgetService {
       strategy: 'BALANCED',
       frequency: 'monthly',
       status: 'PLANNED',
+      ...overrides,
     };
   }
 

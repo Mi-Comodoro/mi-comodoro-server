@@ -1,7 +1,9 @@
 import {
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,7 +11,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { DecodedIdToken, getAuth } from 'firebase-admin/auth';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { AccountType } from '@/common/enums/account-type.enum';
 import {
@@ -22,12 +25,17 @@ import { JwtProvider } from '@/core/config/security/jwt/jwt.provider';
 import { SystemConfigService } from '@/core/modules/system-config/system-config.service';
 import { LoggerProviderService } from '@/core/providers';
 
+import { BetaAccessService } from '../../beta-access/application/services/beta-access.service';
 import { ConsentService } from '../../legal/application/services/consent.service';
+import { SignupConsentsService } from '../../legal/application/services/signup-consents.service';
+import type { SignupConsentInput } from '../../legal/domain/consent';
 import { UserProfile } from '../../user-profile/domain/user-profile.entity';
 import { UserProfileRepository } from '../../user-profile/domain/user-profile.repository';
+import { isAccountBlocked } from '../../users/domain/account-status';
 import { User } from '../../users/domain/user.entity';
 import { UserRepository } from '../../users/domain/user.repository';
 import { UserRole } from '../../users/domain/user-role.enum';
+import { accountStatusFields } from '../../users/infrastructure/mapper/users.mapper';
 import type { RefreshTokenRepository } from '../domain/refresh-token.repository';
 import { CreateUserProfile, LoginUserProfile } from './interface';
 
@@ -47,6 +55,9 @@ export class AuthService {
     private readonly systemConfigService: SystemConfigService,
     private readonly eventEmitter: EventEmitter2,
     private readonly consentService: ConsentService,
+    private readonly signupConsents: SignupConsentsService,
+    private readonly betaAccessService: BetaAccessService,
+    private readonly dataSource: DataSource,
   ) {
     if (!getApps().length) {
       initializeApp({
@@ -71,6 +82,10 @@ export class AuthService {
     } else {
       // La autorización de tratamiento de datos es previa: sin ella no se crea la cuenta
       this.consentService.assertAcceptedForRegistration(data.acceptedPolicyVersion);
+      // Las dos aceptaciones del registro (datos y mayoría de edad con términos) son obligatorias siempre
+      const consentsGiven = this.signupConsents.assertAccepted(data);
+      // Beta cerrada: sin invitación aprobada para este correo no se crea la cuenta
+      await this.betaAccessService.assertCanRegister(data.email, data.inviteToken);
       const user: User = {
         id: randomUUID(),
         email: data.email,
@@ -93,10 +108,9 @@ export class AuthService {
           ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000)
           : null;
 
-      const userCreated: User = await this.userRepository.save(user);
       const newUserProfile: UserProfile = {
         id: randomUUID(),
-        userId: userCreated.id,
+        userId: user.id as string,
         name: data.name,
         displayName: data.displayName ?? '',
         gender: data.gender || 'prefer_not_to_say',
@@ -108,14 +122,26 @@ export class AuthService {
         phoneVerifiedAt: null,
         isActive: true,
       };
-      const userProfile: UserProfile = await this.accountRepository.save(newUserProfile);
-      await this.consentService.recordAcceptance(
+      const evidence = { ip: context.ip, userAgent };
+      // Cuenta, perfil y aceptaciones en una sola transacción: si algo falla no queda cuenta sin evidencia
+      const { userCreated, userProfile } = await this.createAccountAtomically(async (manager) => {
+        const created: User = await this.userRepository.save(user, manager);
+        const profile: UserProfile = await this.accountRepository.save(newUserProfile, manager);
+        await this.consentService.recordAcceptance(
+          created.id as string,
+          data.acceptedPolicyVersion,
+          evidence,
+          manager,
+        );
+        if (consentsGiven) {
+          await this.signupConsents.record(created.id as string, 'signup_email', evidence, manager);
+        }
+        return { userCreated: created, userProfile: profile };
+      });
+      await this.betaAccessService.markRegistered(
+        data.email,
+        data.inviteToken,
         userCreated.id as string,
-        data.acceptedPolicyVersion,
-        {
-          ip: context.ip,
-          userAgent,
-        },
       );
       this.logger.info(this.context, `Registro completado para el usuario ${userCreated.id}`);
 
@@ -147,7 +173,11 @@ export class AuthService {
     this.logger.info(this.context, 'Login attempt processed');
     const user = await this.userRepository.findByEmail(credential.email);
     if (!user) {
-      throw new NotFoundException('User not found');
+      // Misma respuesta que con contraseña incorrecta: no revelar qué correos tienen cuenta
+      throw new UnauthorizedException('Wrong email or password');
+    }
+    if (isAccountBlocked(user)) {
+      throw new UnauthorizedException('Wrong email or password');
     }
     const { passwordIsValid, passwordHash } = usePassword();
 
@@ -180,11 +210,20 @@ export class AuthService {
       tokenVersion: user.tokenVersion ?? 0,
     };
 
-    return this.generateTokenPair(payload, user.userProfile?.accountType, userAgent);
+    // Con la eliminación pendiente SÍ inicia sesión (para poder cancelarla): la respuesta lo avisa
+    return {
+      ...(await this.generateTokenPair(payload, user.userProfile?.accountType, userAgent)),
+      ...accountStatusFields(user),
+    };
   }
 
   async loginWithGoogle(
-    data: { idToken: string; name: string; acceptedPolicyVersion?: string },
+    data: {
+      idToken: string;
+      name: string;
+      acceptedPolicyVersion?: string;
+      inviteToken?: string;
+    } & SignupConsentInput,
     userAgent?: string | null,
     context: { ip?: string | null } = {},
   ) {
@@ -196,6 +235,8 @@ export class AuthService {
       accountType: string;
       onboarding: string;
       expiresAt?: number;
+      accountStatus?: 'ACTIVE' | 'DELETION_PENDING';
+      deletionScheduledAt?: Date | null;
     } = {
       token: '',
       refreshToken: '',
@@ -203,22 +244,28 @@ export class AuthService {
       onboarding: '',
     };
     const { idToken, name } = data;
-    const decodedToken = await getAuth().verifyIdToken(idToken);
+    let decodedToken: DecodedIdToken;
+    try {
+      decodedToken = await getAuth().verifyIdToken(idToken);
+    } catch (error) {
+      // Solo el código del error: el mensaje de Firebase puede traer fragmentos del token
+      const code = (error as { code?: string }).code ?? 'sin código';
+      this.logger.warn(this.context, `Token de Google rechazado (${code})`);
+      throw new UnauthorizedException(
+        'La sesión de Google no es válida o venció. Inicia sesión de nuevo.',
+      );
+    }
     const user = (await this.userRepository.findByEmail(decodedToken.email!)) as User;
     if (!user) {
       // Cuenta nueva con Google: también requiere la autorización previa
       this.consentService.assertAcceptedForRegistration(data.acceptedPolicyVersion);
+      // Solo al crear la cuenta: quien ya existe inicia sesión sin que se le exija nada
+      const consentsGiven = this.signupConsents.assertAccepted(data);
+      await this.betaAccessService.assertCanRegister(decodedToken.email!, data.inviteToken);
       this.logger.info(this.context, 'No user found for email, creating new user-profile');
-      const userCreated = await this.userRepository.save({
-        email: decodedToken.email!,
-        password: '',
-        provider: 'GOOGLE',
-        onboarding: 'PENDING',
-        tokenVersion: 0,
-      });
-
+      const newUserId = randomUUID();
       const newUserProfile: UserProfile = {
-        userId: userCreated.id as string,
+        userId: newUserId,
         name: name!,
         displayName: '',
         photo: decodedToken.picture?.split('?')[0],
@@ -229,11 +276,41 @@ export class AuthService {
         phoneVerifiedAt: null,
         isActive: true,
       };
-      const userProfile: UserProfile = await this.accountRepository.save(newUserProfile);
-      await this.consentService.recordAcceptance(
+      const evidence = { ip: context.ip, userAgent };
+      // Cuenta, perfil y aceptaciones en una sola transacción: si algo falla no queda cuenta sin evidencia
+      const { userCreated, userProfile } = await this.createAccountAtomically(async (manager) => {
+        const created = await this.userRepository.save(
+          {
+            id: newUserId,
+            email: decodedToken.email!,
+            password: '',
+            provider: 'GOOGLE',
+            onboarding: 'PENDING',
+            tokenVersion: 0,
+          },
+          manager,
+        );
+        const profile: UserProfile = await this.accountRepository.save(newUserProfile, manager);
+        await this.consentService.recordAcceptance(
+          created.id as string,
+          data.acceptedPolicyVersion,
+          evidence,
+          manager,
+        );
+        if (consentsGiven) {
+          await this.signupConsents.record(
+            created.id as string,
+            'signup_google',
+            evidence,
+            manager,
+          );
+        }
+        return { userCreated: created, userProfile: profile };
+      });
+      await this.betaAccessService.markRegistered(
+        decodedToken.email!,
+        data.inviteToken,
         userCreated.id as string,
-        data.acceptedPolicyVersion,
-        { ip: context.ip, userAgent },
       );
       response.accountType = userProfile.accountType;
       response.onboarding = userCreated.onboarding!;
@@ -247,6 +324,9 @@ export class AuthService {
         tokenVersion: userCreated.tokenVersion ?? 0,
       };
     } else {
+      if (isAccountBlocked(user)) {
+        throw new UnauthorizedException('Wrong email or password');
+      }
       payload = {
         userId: user.id,
         email: user.email,
@@ -257,6 +337,7 @@ export class AuthService {
       };
       response.accountType = user.userProfile?.accountType as string;
       response.onboarding = user.onboarding as string;
+      Object.assign(response, accountStatusFields(user));
     }
 
     const { token, refreshToken, expiresAt } = await this.generateTokenPair(
@@ -269,6 +350,28 @@ export class AuthService {
     response.refreshToken = refreshToken;
     response.expiresAt = expiresAt;
     return response;
+  }
+
+  /**
+   * Crea la cuenta y sus aceptaciones en una transacción. Si algo falla se revierte todo y la persona
+   * recibe un 500 claro, sin detalles técnicos (las excepciones HTTP se dejan pasar).
+   */
+  private async createAccountAtomically<T>(
+    work: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.dataSource.transaction(work);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      // Solo el nombre del error: el mensaje puede traer valores de la fila (correo, IP)
+      this.logger.error(
+        this.context,
+        `No se pudo crear la cuenta; se revirtió el registro (${(error as Error)?.name ?? 'error'})`,
+      );
+      throw new InternalServerErrorException(
+        'No pudimos completar tu registro. Inténtalo de nuevo en unos minutos.',
+      );
+    }
   }
 
   async refresh(rawRefreshToken: string, userAgent?: string | null) {
@@ -284,7 +387,7 @@ export class AuthService {
     await this.refreshTokenRepository.revokeById(stored.id);
 
     const user = await this.userRepository.findAuthById(stored.userId);
-    if (!user) {
+    if (!user || isAccountBlocked(user)) {
       throw new UnauthorizedException('User not found');
     }
 
@@ -301,7 +404,10 @@ export class AuthService {
       tokenVersion: user.tokenVersion ?? 0,
     };
 
-    return this.generateTokenPair(payload, user.userProfile?.accountType, userAgent);
+    return {
+      ...(await this.generateTokenPair(payload, user.userProfile?.accountType, userAgent)),
+      ...accountStatusFields(user),
+    };
   }
 
   /** Emite un token de vida corta para conectar el WebSocket sin exponer el access token. */

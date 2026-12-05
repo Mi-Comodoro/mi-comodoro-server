@@ -48,7 +48,9 @@ const toStatus = (row?: DeletionRow | null, now = new Date()): DeletionStatus =>
  * Derecho de supresión (Ley 1581 de 2012).
  *
  * 1. La persona lo solicita escribiendo una frase de confirmación: la cuenta queda programada para
- *    borrarse en 90 días, se cierran sus sesiones y puede cancelar iniciando sesión de nuevo.
+ *    borrarse en un máximo de 30 días y queda DESACTIVADA: se cierran sus sesiones, ninguna ruta
+ *    (salvo ver el estado, cancelar y cerrar sesión) la atiende y no se le generan datos nuevos.
+ *    La persona puede iniciar sesión solo para cancelar y reactivarla.
  * 2. Pasado el plazo, una tarea diaria borra la cuenta de forma permanente.
  *
  * El esquema tiene pocas llaves foráneas hacia usuarios: 11 tablas guardan el identificador sin
@@ -261,6 +263,8 @@ export class AccountDeletionService {
       ]) {
         await q(`DELETE FROM ${table} WHERE user_id = $1`);
       }
+      // La solicitud de acceso a la beta apunta a la persona con otro nombre de columna
+      await q('DELETE FROM beta_access_requests WHERE registered_user_id = $1');
 
       // 4b. Dependencias SIN borrado en cascada (NO ACTION). PostgreSQL revisa esas llaves en medio de
       //     la cascada, así que hay que borrarlas antes, de abajo hacia arriba: movimientos y ahorros

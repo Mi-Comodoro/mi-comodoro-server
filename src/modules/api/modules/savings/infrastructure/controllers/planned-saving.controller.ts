@@ -45,6 +45,18 @@ export class PlannedSavingController {
     return this.plannedSavingService.findByBudget(budgetId, user.userId);
   }
 
+  @Get('budget/:budgetId/fulfillment')
+  @ApiOperation({
+    summary: 'Cumplimiento del ahorro separado: a tiempo, cumplido tarde o pendiente, y % a tiempo',
+  })
+  @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiOkResponse({ description: 'Resumen y estado de cada ahorro planificado' })
+  @ApiErrorResponse(HttpStatus.UNAUTHORIZED, 'No autorizado')
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Presupuesto no encontrado')
+  async fulfillment(@CurrentUser() user: JwtPayload, @Param('budgetId') budgetId: string) {
+    return this.plannedSavingService.getFulfillment(budgetId, user.userId);
+  }
+
   @Patch(':id')
   @ApiOperation({ summary: 'Marcar ahorro planificado como completado' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del ahorro planificado' })
@@ -53,6 +65,29 @@ export class PlannedSavingController {
   @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Ahorro planificado no encontrado')
   async savingDone(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return await this.plannedSavingService.markAsDone(id, user.userId);
+  }
+
+  @Patch(':id/late-contribution')
+  @ApiOperation({
+    summary:
+      'Aporte tardío: completa el ahorro separado de un presupuesto cerrado, registrado en el presupuesto activo',
+  })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    description: 'UUID del ahorro planificado de un presupuesto cerrado',
+  })
+  @ApiOkResponse({
+    description: 'Aporte registrado en el presupuesto activo; el plan queda completado',
+  })
+  @ApiErrorResponse(HttpStatus.UNAUTHORIZED, 'No autorizado')
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Ahorro planificado no encontrado')
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'El plan ya está completo, el mes sigue abierto o no hay presupuesto activo',
+  )
+  async lateContribution(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return await this.plannedSavingService.contributeLate(id, user.userId);
   }
 
   @Patch(':id/goal')

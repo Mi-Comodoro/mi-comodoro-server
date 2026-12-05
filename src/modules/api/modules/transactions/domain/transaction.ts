@@ -12,6 +12,7 @@ export interface Transaction {
   plannedExpenseId?: string;
   plannedIncomeId?: string;
   plannedSavingId?: string;
+  carriedFromBudgetId?: string; // aporte tardío: presupuesto de origen del ahorro
   accountId?: string; // ← faltaba, lo usás en savings
   savingGoalId?: string;
 
@@ -23,7 +24,7 @@ export interface Transaction {
   type: 'income' | 'expense' | 'savings' | 'interest';
 
   // relaciones enriquecidas opcionales (para vistas)
-  category?: { id: string; name: string };
+  category?: { id: string; name: string; type?: string };
   account?: { id: string; name: string };
   fromAccount?: { id: string; name: string };
   toAccount?: { id: string; name: string };

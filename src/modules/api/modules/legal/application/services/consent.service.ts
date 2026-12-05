@@ -1,7 +1,13 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
+import {
+  CONSENT_TYPE_ADULT_AND_TERMS,
+  CONSENT_TYPE_DATA_PROCESSING,
+  getCurrentConsentVersions,
+} from '../../consents.constants';
 import { ConsentRequiredException } from '../../domain/consent-required.exception';
 import type { UserConsentRepository } from '../../domain/repositories/user-consent.repository';
 import { ConsentContext, ConsentStatus } from '../../domain/user-consent';
@@ -21,7 +27,13 @@ export class ConsentService {
   ) {}
 
   getVersions() {
-    return getLegalConfig();
+    // dataProcessingVersion y adultAndTermsVersion: las que se exigen al crear la cuenta (tabla consents)
+    const versions = getCurrentConsentVersions();
+    return {
+      ...getLegalConfig(),
+      dataProcessingVersion: versions[CONSENT_TYPE_DATA_PROCESSING],
+      adultAndTermsVersion: versions[CONSENT_TYPE_ADULT_AND_TERMS],
+    };
   }
 
   /**
@@ -44,6 +56,7 @@ export class ConsentService {
     userId: string,
     acceptedVersion: string | null | undefined,
     context: ConsentContext = {},
+    manager?: EntityManager,
   ) {
     const { policyVersion } = getLegalConfig();
     if (acceptedVersion?.trim() !== policyVersion) return null;
@@ -51,13 +64,16 @@ export class ConsentService {
     const current = await this.consentRepository.findLatest(userId, CONSENT_TYPE_POLICY);
     if (current?.version === policyVersion) return current;
 
-    const saved = await this.consentRepository.save({
-      userId,
-      consentType: CONSENT_TYPE_POLICY,
-      version: policyVersion,
-      ip: clip(context.ip, 64),
-      userAgent: clip(context.userAgent, 255),
-    });
+    const saved = await this.consentRepository.save(
+      {
+        userId,
+        consentType: CONSENT_TYPE_POLICY,
+        version: policyVersion,
+        ip: clip(context.ip, 64),
+        userAgent: clip(context.userAgent, 255),
+      },
+      manager,
+    );
     this.logger.info(this.context, `Consentimiento v${policyVersion} registrado para ${userId}`);
     return saved;
   }

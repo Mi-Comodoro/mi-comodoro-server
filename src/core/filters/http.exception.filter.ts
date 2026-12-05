@@ -12,6 +12,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { QueryFailedError } from 'typeorm';
+
+import { AccountDisabledException } from '@/common/exceptions/account-disabled.exception';
 
 import { LoggerProviderService } from '../providers';
 
@@ -20,7 +23,27 @@ interface ErrorResponse {
   message: string;
   error: string;
   statusCode: number;
+  /** Solo con error AccountDisabled: hasta cuándo se puede reactivar la cuenta */
+  deletionScheduledAt?: Date | null;
 }
+
+/** Postgres: invalid_text_representation (p. ej. un id que no es un UUID) */
+const PG_INVALID_TEXT = '22P02';
+
+/** Errores del analizador de cuerpos (cuerpo demasiado grande, JSON inválido): traen su propio 4xx */
+const bodyParserStatus = (exception: unknown): number | null => {
+  const { status, statusCode, expose } = (exception ?? {}) as {
+    status?: unknown;
+    statusCode?: unknown;
+    expose?: unknown;
+  };
+  const code = typeof status === 'number' ? status : statusCode;
+  return expose === true && typeof code === 'number' && code >= 400 && code < 500 ? code : null;
+};
+
+const isInvalidInput = (exception: unknown): boolean =>
+  exception instanceof QueryFailedError &&
+  (exception.driverError as { code?: string } | undefined)?.code === PG_INVALID_TEXT;
 
 @Catch()
 @Injectable()
@@ -65,6 +88,19 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       status = exception.getStatus();
       message = this.extractMessage(exception);
       error = this.getExceptionName(exception);
+    } else if (bodyParserStatus(exception) !== null) {
+      status = bodyParserStatus(exception) as number;
+      message =
+        status === 413
+          ? 'La petición supera el tamaño permitido.'
+          : 'Petición con formato inválido.';
+      error = status === 413 ? 'PayloadTooLarge' : 'BadRequest';
+    } else if (isInvalidInput(exception)) {
+      status = 400;
+      message = 'Identificador o valor con formato inválido.';
+      error = 'BadRequest';
+      // Sin el mensaje de Postgres: incluye el valor que envió el cliente
+      this.logger.warn(this.context, 'Petición con un valor que la base de datos rechaza (22P02)');
     } else {
       this.logger.error(
         this.context,
@@ -78,6 +114,9 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       error,
       statusCode: status,
     };
+    if (exception instanceof AccountDisabledException) {
+      json.deletionScheduledAt = exception.deletionScheduledAt;
+    }
 
     response.status(status).json(json);
   }

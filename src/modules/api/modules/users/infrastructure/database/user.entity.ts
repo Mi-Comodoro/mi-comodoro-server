@@ -30,7 +30,8 @@ export class UserEntity {
   id: string;
   @Column({ unique: true, name: 'email', nullable: false })
   email: string;
-  @Column({ name: 'password', nullable: true })
+  // select: false: el hash solo se lee pidiéndolo explícitamente (UserRepositoryImpl.findByEmail)
+  @Column({ name: 'password', nullable: true, select: false })
   password: string;
   @Column({ name: 'provider', nullable: false, default: PROVIDERS.LOCAL, enum: PROVIDERS })
   provider: string;
@@ -46,6 +47,12 @@ export class UserEntity {
   nulledAt?: Date | null;
   @Column({ default: 'America/Bogota' })
   timezone: string;
+  /** Cuándo la persona pidió eliminar su cuenta (cuenta desactivada mientras no sea null) */
+  @Column({ name: 'deletion_requested_at', type: 'timestamptz', nullable: true })
+  deletionRequestedAt?: Date | null;
+  /** Cuándo se borrará de forma permanente si no cancela */
+  @Column({ name: 'deletion_scheduled_at', type: 'timestamptz', nullable: true })
+  deletionScheduledAt?: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

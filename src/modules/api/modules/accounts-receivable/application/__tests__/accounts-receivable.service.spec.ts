@@ -88,6 +88,15 @@ describe('AccountsReceivableService', () => {
       );
     });
 
+    it('keeps the due date day sent, whatever the process timezone', async () => {
+      mockRepo.create.mockImplementation((data: Record<string, unknown>) => Promise.resolve(data));
+      await service.create('user-1', { ...dto, dueDate: '2026-12-20' } as never);
+      const { dueDate } = mockRepo.create.mock.calls[0][0] as { dueDate: Date };
+      expect([dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate()]).toEqual([
+        2026, 11, 20,
+      ]);
+    });
+
     it('returns the created account', async () => {
       mockRepo.create.mockResolvedValue(makeAr({ name: 'Deuda María' }));
       const result = await service.create('user-1', dto as never);
@@ -151,7 +160,7 @@ describe('AccountsReceivableService', () => {
       expect(mockRepo.registerCollection).toHaveBeenCalledWith(
         'ar-1',
         100000,
-        new Date('2024-06-15'),
+        new Date(2024, 5, 15),
         'Cuota',
       );
     });

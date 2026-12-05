@@ -49,7 +49,10 @@ class PillarDebtDto {
   @ApiProperty({ example: 25 })
   max: number;
 
-  @ApiProperty({ example: 23.33, description: 'Debt-to-income ratio (%)' })
+  @ApiProperty({
+    example: 24,
+    description: 'Carga de deuda: cuotas mensuales sobre ingreso mensual (%)',
+  })
   dti: number;
 
   @ApiProperty({ example: 'Manejable' })
@@ -88,7 +91,7 @@ class ScoreDto {
 }
 
 class DebtRatioDto {
-  @ApiProperty({ example: 23.33 })
+  @ApiProperty({ example: 24, description: 'Cuotas mensuales sobre ingreso mensual (%)' })
   ratio: number;
 
   @ApiProperty({ example: 'Saludable' })
@@ -97,11 +100,36 @@ class DebtRatioDto {
   @ApiProperty({ example: 'primary' })
   badge: string;
 
+  @ApiProperty({
+    example: 'manageable',
+    enum: ['none', 'unknown', 'low', 'manageable', 'moderate', 'high', 'critical'],
+    description: 'Nivel de la carga; none sin deudas, unknown si faltan las cuotas',
+  })
+  level: string;
+
   @ApiProperty({ example: 28000000 })
   totalDebt: number;
 
   @ApiProperty({ example: 120000000 })
   annualIncomeEstimate: number;
+
+  @ApiProperty({ example: 1200000, description: 'Cuotas mensuales de las deudas registradas' })
+  monthlyPayments: number;
+
+  @ApiProperty({ example: 5000000, description: 'Ingreso mensual promedio' })
+  monthlyIncome: number;
+
+  @ApiProperty({
+    example: 23.33,
+    description: 'Informativo: saldo total de deudas en % del ingreso anual. No puntúa',
+  })
+  debtToAnnualIncome: number;
+
+  @ApiProperty({
+    example: true,
+    description: 'Falso si hay deuda pero ninguna cuota registrada: la carga no se puede calcular',
+  })
+  paymentsRegistered: boolean;
 }
 
 class TotalsDto {

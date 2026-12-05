@@ -110,6 +110,18 @@ describe('AuditLogService', () => {
       );
     });
 
+    it('filtra por usuario: sus acciones como administrador y las que recibió', async () => {
+      mockQb.getManyAndCount.mockResolvedValue([[], 0]);
+      const userId = '2f6f3b8e-7d38-4c1a-9a53-0a3a1d2f4b11';
+
+      await service.findAll({ userId });
+
+      expect(mockQb.andWhere).toHaveBeenCalledWith(
+        '(al.adminId = :userId OR al.targetId = :userId)',
+        { userId },
+      );
+    });
+
     it('applies targetType filter when provided', async () => {
       mockQb.getManyAndCount.mockResolvedValue([[], 0]);
 

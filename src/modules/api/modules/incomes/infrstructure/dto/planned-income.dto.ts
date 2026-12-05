@@ -1,6 +1,16 @@
-import { ApiProperty, ApiResponseProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiResponseProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDate, IsDateString, IsNotEmpty, IsNumber, IsString, IsUUID, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsDate,
+  IsDateString,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+} from 'class-validator';
 
 import { PlannedSavingStatus } from '../../../savings/domain/savings-planned';
 import { INCOME_STATUS } from '../../domain/income-planned';
@@ -201,7 +211,7 @@ export class UnplannedIncomeResponseDto {
 
 export class CreateUnplannedIncomeDto {
   @ApiProperty({ type: 'number', example: 1200.5, description: 'Monto del ingreso no planificado' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   amount: number;
 
@@ -231,6 +241,35 @@ export class CreateUnplannedIncomeDto {
   })
   @IsDateString()
   date: string;
+
+  @ApiPropertyOptional({
+    type: 'boolean',
+    default: true,
+    description:
+      'Si es false solo registra el ingreso, sin generar los ahorros planeados. Por defecto los genera con el reparto por meta, igual que al recibir un ingreso planificado',
+  })
+  @IsOptional()
+  @IsBoolean()
+  createSavingsPlan?: boolean;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'uuid',
+    description:
+      'UUID de la categoría del ingreso. Si falta se usa la categoría de ingresos por defecto',
+  })
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    example: 'Pago de un cliente',
+    description: 'Descripción adicional',
+  })
+  @IsOptional()
+  @IsString()
+  description?: string;
 }
 export class CreateManualPlannedIncomeDto {
   @ApiProperty({
@@ -243,7 +282,7 @@ export class CreateManualPlannedIncomeDto {
   budgetId: string;
 
   @ApiProperty({ type: 'number', example: 1200.5, description: 'Monto del ingreso puntual' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   amount: number;
 

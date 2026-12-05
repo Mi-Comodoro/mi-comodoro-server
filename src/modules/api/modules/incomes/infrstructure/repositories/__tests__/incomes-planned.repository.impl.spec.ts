@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
+import { IncomesEntity } from '../../database/entities/incomes.entity';
 import { PlannedIncomeEntity } from '../../database/entities/incomes-planned.entity';
 import { PlannedIncomeRepositoryImpl } from '../incomes-planned.repository.impl';
 
@@ -23,6 +24,8 @@ const mockRepo = {
   delete: jest.fn(),
   createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
 };
+
+const mockSourcesRepo = { find: jest.fn() };
 
 const mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
@@ -48,6 +51,7 @@ describe('PlannedIncomeRepositoryImpl', () => {
       providers: [
         PlannedIncomeRepositoryImpl,
         { provide: getRepositoryToken(PlannedIncomeEntity), useValue: mockRepo },
+        { provide: getRepositoryToken(IncomesEntity), useValue: mockSourcesRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
       ],
     }).compile();
@@ -57,6 +61,38 @@ describe('PlannedIncomeRepositoryImpl', () => {
     mockRepo.createQueryBuilder.mockReturnValue(mockQueryBuilder);
     Object.values(mockQueryBuilder).forEach((fn) => {
       if (typeof fn === 'function') (fn as jest.Mock).mockReturnThis?.();
+    });
+  });
+
+  describe('generateFromActiveSources', () => {
+    it('genera los ingresos del mes con las fuentes activas del usuario', async () => {
+      mockSourcesRepo.find.mockResolvedValue([
+        { id: 's-1', source: 'Salario', amount: 3000, frequency: 'monthly', paymentDays: [5] },
+      ]);
+      mockRepo.create.mockImplementation((row: object) => row);
+
+      await repository.generateFromActiveSources('b-1', 'u-1', 2026, 5);
+
+      expect(mockSourcesRepo.find).toHaveBeenCalledWith({
+        where: { userId: 'u-1', isActive: true },
+      });
+      expect(mockRepo.save).toHaveBeenCalledWith([
+        expect.objectContaining({
+          budgetId: 'b-1',
+          incomeSourceId: 's-1',
+          amount: 3000,
+          status: 'PENDING',
+          date: new Date(2026, 5, 5),
+        }),
+      ]);
+    });
+
+    it('sin fuentes activas no guarda nada', async () => {
+      mockSourcesRepo.find.mockResolvedValue([]);
+
+      await repository.generateFromActiveSources('b-1', 'u-1', 2026, 5);
+
+      expect(mockRepo.save).not.toHaveBeenCalled();
     });
   });
 

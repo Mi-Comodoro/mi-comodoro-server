@@ -84,6 +84,8 @@ const makeExpense = (overrides = {}) => ({
   ...overrides,
 });
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('ExpenseService', () => {
   let service: ExpenseService;
 
@@ -96,6 +98,7 @@ describe('ExpenseService', () => {
         { provide: 'TransactionRepository', useValue: mockTransactionRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'AccountRepository', useValue: mockAccountRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: getDataSourceToken(), useValue: mockDataSource },
       ],
@@ -203,6 +206,27 @@ describe('ExpenseService', () => {
       expect(mockQuery.getRawOne).not.toHaveBeenCalled();
       expect(mockManager.save).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe('referencias a grupos y facturas', () => {
+    const findOne = jest.fn();
+    const dto = { budgetId: 'b-1', name: 'x', expectedAmount: 1000, dueDate: '2026-11-28' };
+
+    beforeEach(() => {
+      mockBudgetRepo.findById.mockResolvedValue({ id: 'b-1', ownerId: 'user-1', status: 'ACTIVE' });
+      findOne.mockReset().mockResolvedValue(null);
+      Object.assign(mockDataSource, { getRepository: jest.fn(() => ({ findOne })) });
+    });
+
+    it.each([{ groupId: 'grupo-ajeno' }, { billsId: 'factura-ajena' }])(
+      'no crea un gasto que apunte a %p',
+      async (reference) => {
+        await expect(service.addPlan({ ...dto, ...reference } as never, 'user-1')).rejects.toThrow(
+          NotFoundException,
+        );
+        expect(findOne).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   // ─── findAll ───────────────────────────────────────────────────────────────
@@ -486,6 +510,86 @@ describe('ExpenseService', () => {
 
       const result = await service.cancelPlannedExpense('exp-1', 'user-1');
       expect(result.status).toBe(PlannedExpenseStatus.CANCELED);
+    });
+  });
+  describe('presupuesto editable', () => {
+    // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
+    const period = (() => {
+      const d = new Date(Date.now() - 5 * 3600 * 1000);
+      const names = [
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre',
+      ];
+      return { month: names[d.getUTCMonth()], year: d.getUTCFullYear() };
+    })();
+    const notEditable = [
+      ['CLOSED', { status: 'CLOSED', ...period }],
+      ['PLANNED', { status: 'PLANNED', ...period }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ] as const;
+    const dto = {
+      budgetId: 'budget-1',
+      categoryId: 'cat-1',
+      name: 'Netflix',
+      expectedAmount: 50000,
+      dueDate: '2026-06-15',
+      status: PlannedExpenseStatus.PLANNED,
+    };
+
+    it.each(notEditable)('addPlan rechaza un presupuesto %s', async (_label, budget) => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.addPlan(dto as never, 'user-1')).rejects.toThrow(
+        new BadRequestException('Budget is not active'),
+      );
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('updatePlannedExpense rechaza un presupuesto %s', async (_l, budget) => {
+      mockExpenseRepo.findById.mockResolvedValue(makeExpense());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.updatePlannedExpense('exp-1', 'user-1', {})).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockExpenseRepo.update).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('cancelPlannedExpense rechaza un presupuesto %s', async (_l, budget) => {
+      mockExpenseRepo.findById.mockResolvedValue(makeExpense());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.cancelPlannedExpense('exp-1', 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockExpenseRepo.cancel).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('createUnplannedExpense rechaza un presupuesto %s', async (_l, budget) => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(
+        service.createUnplannedExpense({
+          userId: 'user-1',
+          amount: 10,
+          categoryId: 'cat-1',
+          budgetId: 'budget-1',
+          date: new Date(),
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('cancelPlannedExpense funciona con un presupuesto ACTIVE del mes actual', async () => {
+      mockExpenseRepo.findById.mockResolvedValue(makeExpense());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ status: 'ACTIVE', ...period }));
+      mockExpenseRepo.cancel.mockResolvedValue(makeExpense({ status: 'CANCELED' }));
+      await expect(service.cancelPlannedExpense('exp-1', 'user-1')).resolves.toBeDefined();
     });
   });
 });

@@ -19,16 +19,26 @@ const mockBudgetRepo = {
   update: jest.fn(),
   softDelete: jest.fn(),
   close: jest.fn(),
+  findActiveExpired: jest.fn(),
   active: jest.fn(),
 };
 const mockFinancesRepo = { findByUserId: jest.fn() };
-const mockPlannedIncomeRepo = { findByBudgetId: jest.fn(), save: jest.fn() };
+const mockPlannedIncomeRepo = {
+  findByBudgetId: jest.fn(),
+  save: jest.fn(),
+  generateFromActiveSources: jest.fn(),
+};
 const mockAllocationRepo = { find: jest.fn(), findByBudgetId: jest.fn(), save: jest.fn() };
 const mockPlannedExpenseRepo = { findByBudget: jest.fn(), save: jest.fn() };
 const mockGoalsRepo = { find: jest.fn(), findById: jest.fn(), update: jest.fn() };
 const mockAccountRepo = { get: jest.fn() };
-const mockUserRepo = { findById: jest.fn() };
-const mockDataSource = { createQueryRunner: jest.fn() };
+const mockUserRepo = {
+  findById: jest.fn(),
+  findDistinctTimezones: jest.fn(),
+  findIdsByTimezone: jest.fn(),
+  findTimezoneById: jest.fn().mockResolvedValue('America/Bogota'),
+};
+const mockDataSource = { createQueryRunner: jest.fn(), query: jest.fn() };
 const mockSystemConfig = { getNumber: jest.fn().mockResolvedValue(20) };
 const mockLogger = {
   log: jest.fn(),
@@ -58,6 +68,7 @@ const makeBudget = (overrides: Partial<Budget> = {}): Budget =>
 
 // ─── Private-method interface ─────────────────────────────────────────────────
 interface BudgetServicePrivate {
+  calculateSurplus(budgetId: string): Promise<number>;
   resolveMonth(month: string | undefined, currentDate: Date): string;
   resolveYear(year: string | number | undefined, currentDate: Date): number;
   resolveBudgetName(month: string, year: number, name?: string): string;
@@ -97,6 +108,80 @@ describe('BudgetService', () => {
     priv = service as unknown as BudgetServicePrivate;
     jest.clearAllMocks();
     mockSystemConfig.getNumber.mockResolvedValue(20);
+  });
+
+  // ─── deleteBudget ──────────────────────────────────────────────────────────
+  describe('deleteBudget', () => {
+    const arrange = (status: string, movements: number) => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ status } as Partial<Budget>));
+      mockDataSource.query.mockResolvedValueOnce([{ total: String(movements) }]);
+    };
+
+    it('elimina un presupuesto PLANIFICADO sin movimientos', async () => {
+      arrange('PLANNED', 0);
+      await service.deleteBudget('budget-1', 'user-1');
+      expect(mockBudgetRepo.softDelete).toHaveBeenCalledWith('budget-1');
+    });
+
+    it('rechaza uno PLANIFICADO que ya tiene movimientos', async () => {
+      arrange('PLANNED', 2);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it.each(['ACTIVE', 'CLOSED'])('rechaza uno %s con movimientos', async (status) => {
+      arrange(status, 3);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it.each(['ACTIVE', 'CLOSED'])('rechaza uno %s sin movimientos', async (status) => {
+      arrange(status, 0);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'No puedes eliminar este presupuesto porque ya lo activaste.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 si el presupuesto no es del usuario', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'otro' }));
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(NotFoundException);
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── calculateSurplus ──────────────────────────────────────────────────────
+  describe('calculateSurplus', () => {
+    const rows = [
+      { type: 'income', total: '5000000' },
+      { type: 'expense', total: '3000000' },
+      { type: 'savings', total: '600000' },
+      { type: 'interest', total: '17000' },
+    ];
+
+    it('el excedente excluye el ahorro separado sin aportar y el rendimiento', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '400000' }]);
+
+      await expect(priv.calculateSurplus('budget-1')).resolves.toBe(1_000_000);
+    });
+
+    it('el excedente no cuenta los aportes tardíos que pagan ahorro de otro mes', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '0' }]);
+
+      await priv.calculateSurplus('budget-1');
+
+      expect(mockDataSource.query.mock.calls[0][0]).toContain('carried_from_budget_id IS NULL');
+    });
+
+    it('sin ahorro pendiente el excedente es ingresos − gastos − aportado', async () => {
+      mockDataSource.query.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ total: '0' }]);
+
+      await expect(priv.calculateSurplus('budget-1')).resolves.toBe(1_400_000);
+    });
   });
 
   // ─── resolveMonth ──────────────────────────────────────────────────────────
@@ -244,7 +329,7 @@ describe('BudgetService', () => {
     });
 
     it('creates an empty budget and returns it', async () => {
-      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1' });
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
       mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
       mockBudgetRepo.save.mockResolvedValue(makeBudget());
 
@@ -256,7 +341,276 @@ describe('BudgetService', () => {
       });
 
       expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD' }),
+      );
       expect(result.month).toBe('Junio');
+    });
+
+    it('un presupuesto vacío genera sus ingresos esperados desde las fuentes del usuario', async () => {
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'b-new', currency: 'USD' }));
+
+      await service.createMonthlyBudget({ userId: 'u-1', month: '6', year: '2024', mode: 'empty' });
+
+      // Junio es el mes 5 en base 0
+      expect(mockPlannedIncomeRepo.generateFromActiveSources).toHaveBeenCalledWith(
+        'b-new',
+        'u-1',
+        2024,
+        5,
+        'USD',
+      );
+    });
+
+    it('si no se pueden generar los ingresos el presupuesto se crea igual', async () => {
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'b-new' }));
+      mockPlannedIncomeRepo.generateFromActiveSources.mockRejectedValueOnce(new Error('boom'));
+
+      const result = await service.createMonthlyBudget({
+        userId: 'u-1',
+        month: '6',
+        year: '2024',
+        mode: 'empty',
+      });
+
+      expect(result.id).toBe('b-new');
+    });
+
+    describe('estrategia y límites al crear vacío', () => {
+      const create = (extra: Record<string, unknown>, mode: 'empty' | 'clone' = 'empty') =>
+        service.createMonthlyBudget({
+          userId: 'u-1',
+          month: '6',
+          year: '2024',
+          mode,
+          ...extra,
+        } as never);
+
+      beforeEach(() => {
+        mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+        mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+        mockBudgetRepo.save.mockResolvedValue(makeBudget());
+      });
+
+      const saved = () => mockBudgetRepo.save.mock.calls[0][0];
+
+      it('sin campos se crea como hoy: BALANCED, 50/30 y el ahorro por defecto', async () => {
+        await create({});
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'BALANCED',
+            needsLimit: 50,
+            wantsLimit: 30,
+            status: 'PLANNED',
+          }),
+        );
+        expect(saved().customBuckets).toBeUndefined();
+      });
+
+      it('BALANCED con 50/30/20 y buckets vacíos (lo que manda el formulario)', async () => {
+        await create({
+          strategy: 'BALANCED',
+          needsLimit: 50,
+          wantsLimit: 30,
+          savingsLimit: 20,
+          customBuckets: [],
+        });
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'BALANCED',
+            needsLimit: 50,
+            wantsLimit: 30,
+            savingsLimit: 20,
+          }),
+        );
+      });
+
+      it('CUSTOM guarda estrategia, límites y buckets', async () => {
+        const customBuckets = [
+          { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'Mascotas', percentage: 10 },
+        ];
+
+        await create({
+          strategy: 'CUSTOM',
+          needsLimit: 40,
+          wantsLimit: 20,
+          savingsLimit: 30,
+          customBuckets,
+        });
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'CUSTOM',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets,
+          }),
+        );
+      });
+
+      it.each([
+        ['los límites no suman 100', { needsLimit: 50, wantsLimit: 30, savingsLimit: 30 }],
+        ['falta uno de los tres límites', { needsLimit: 50, wantsLimit: 50 }],
+        [
+          'CUSTOM con buckets que no completan 100',
+          {
+            strategy: 'CUSTOM',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets: [
+              { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'X', percentage: 5 },
+            ],
+          },
+        ],
+      ])('rechaza cuando %s', async (_name, extra) => {
+        await expect(create(extra)).rejects.toThrow('Budget limits must add up to 100');
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('rechaza buckets con la estrategia BALANCED', async () => {
+        await expect(
+          create({
+            strategy: 'BALANCED',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets: [
+              { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'X', percentage: 10 },
+            ],
+          }),
+        ).rejects.toThrow('Custom buckets require the CUSTOM strategy');
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('al duplicar rechaza estrategia y límites con un mensaje claro', async () => {
+        await expect(
+          create({ strategy: 'CUSTOM', sourceBudgetId: 'mio' }, 'clone'),
+        ).rejects.toThrow(
+          'Strategy, limits and custom buckets can only be set when creating an empty budget',
+        );
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('clonar con presupuesto de origen', () => {
+      const clone = (sourceBudgetId: string) =>
+        service.createMonthlyBudget({
+          userId: 'u-1',
+          month: '6',
+          year: '2024',
+          mode: 'clone',
+          sourceBudgetId,
+        });
+
+      beforeEach(() => {
+        mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+        mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      });
+
+      it('origen inexistente y ajeno responden 404 idéntico («Budget not found»)', async () => {
+        mockBudgetRepo.findById.mockResolvedValueOnce(null);
+        const missing = await clone('no-existe').catch((e: unknown) => e);
+        mockBudgetRepo.findById.mockResolvedValueOnce(makeBudget({ financesId: 'otras-finanzas' }));
+        const foreign = await clone('ajeno').catch((e: unknown) => e);
+
+        expect(missing).toBeInstanceOf(NotFoundException);
+        expect(foreign).toBeInstanceOf(NotFoundException);
+        expect((foreign as Error).message).toBe('Budget not found');
+        expect((foreign as Error).message).toBe((missing as Error).message);
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('el dueño sigue pudiendo clonar su propio presupuesto', async () => {
+        mockBudgetRepo.findById.mockResolvedValue(
+          makeBudget({ id: 'mio', financesId: 'finances-1' }),
+        );
+        mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'nuevo' }));
+        jest
+          .spyOn(
+            service as never as { cloneMonthlyConfiguration: () => Promise<void> },
+            'cloneMonthlyConfiguration',
+          )
+          .mockResolvedValue(undefined);
+
+        const result = await clone('mio');
+
+        expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        expect(result.id).toBe('nuevo');
+      });
+
+      describe('mes siguiente al origen (duplicado pedido por la persona)', () => {
+        const duplicate = (month: string, year: string) =>
+          service.createMonthlyBudget({
+            userId: 'u-1',
+            month,
+            year,
+            mode: 'clone',
+            sourceBudgetId: 'mio',
+            requireNextMonth: true,
+          });
+
+        beforeEach(() => {
+          jest
+            .spyOn(
+              service as never as { cloneMonthlyConfiguration: () => Promise<void> },
+              'cloneMonthlyConfiguration',
+            )
+            .mockResolvedValue(undefined);
+          mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'nuevo' }));
+        });
+
+        it.each([
+          ['el mismo mes', '12', '2026'],
+          ['un mes anterior', '11', '2026'],
+          ['dos meses después', '2', '2027'],
+          ['el mismo mes del año siguiente', '12', '2027'],
+        ])('rechaza %s con 400', async (_name, month, year) => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Diciembre', year: 2026 }),
+          );
+
+          await expect(duplicate(month, year)).rejects.toThrow(BadRequestException);
+          expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+        });
+
+        it('tras diciembre acepta enero del año siguiente', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Diciembre', year: 2026 }),
+          );
+
+          await duplicate('1', '2027');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+
+        it('acepta el mes siguiente dentro del mismo año', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Junio', year: 2024 }),
+          );
+
+          await duplicate('7', '2024');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+
+        it('sin la opción (cierre automático) no impone el mes siguiente', async () => {
+          mockBudgetRepo.findById.mockResolvedValue(
+            makeBudget({ id: 'mio', financesId: 'finances-1', month: 'Octubre', year: 2026 }),
+          );
+
+          await clone('mio');
+
+          expect(mockBudgetRepo.save).toHaveBeenCalledTimes(1);
+        });
+      });
     });
   });
 
@@ -375,7 +729,9 @@ describe('BudgetService', () => {
     const allocation = (goalId: string, percentage: number) => ({ goalId, percentage });
 
     beforeEach(() => {
-      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'u-1' }));
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', month: 'Diciembre', year: 2999 }),
+      );
       mockBudgetRepo.active.mockResolvedValue(makeBudget({ ownerId: 'u-1', status: 'ACTIVE' }));
       mockAccountRepo.get.mockResolvedValue([{ id: 'acc-1' }]);
       mockGoalsRepo.find.mockResolvedValue([goal('g1'), goal('g2'), goal('g3')]);
@@ -430,6 +786,38 @@ describe('BudgetService', () => {
       expect(result).toMatchObject({ status: 'ACTIVE' });
     });
 
+    it('rechaza activar un presupuesto de un mes pasado, aunque cumpla los requisitos', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', status: 'PLANNED', month: 'Enero', year: 2020 }),
+      );
+
+      await expect(service.active('b-1', 'u-1')).rejects.toThrow(
+        new BadRequestException('Cannot activate a budget from a past month'),
+      );
+      expect(mockBudgetRepo.active).not.toHaveBeenCalled();
+    });
+
+    it.each(['PLANNED', 'CLOSED'] as const)(
+      'activa un %s del mes actual o futuro',
+      async (status) => {
+        mockBudgetRepo.findById.mockResolvedValue(
+          makeBudget({ ownerId: 'u-1', status, month: 'Diciembre', year: 2999 }),
+        );
+
+        await service.active('b-1', 'u-1');
+
+        expect(mockBudgetRepo.active).toHaveBeenCalledWith('b-1');
+      },
+    );
+
+    it('un mes pasado se rechaza antes de pedir el checklist', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ ownerId: 'u-1', month: 'Enero', year: 2020 }),
+      );
+      await expect(service.active('b-1', 'u-1')).rejects.toThrow(BadRequestException);
+      expect(mockAccountRepo.get).not.toHaveBeenCalled();
+    });
+
     it('no valida el checklist en activaciones internas (sin userId)', async () => {
       mockAccountRepo.get.mockResolvedValue([]);
 
@@ -437,6 +825,174 @@ describe('BudgetService', () => {
 
       expect(mockAccountRepo.get).not.toHaveBeenCalled();
       expect(mockBudgetRepo.active).toHaveBeenCalledWith('b-1');
+    });
+  });
+
+  describe('processMonthlyClosures', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('solo carga y cierra a los usuarios de la zona que está en el día 1 a medianoche', async () => {
+      // 2026-12-01 00:02 en Bogotá (UTC-5) = 05:02 UTC; en Madrid ya son las 06:02
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockUserRepo.findDistinctTimezones.mockResolvedValue(['America/Bogota', 'Europe/Madrid']);
+      mockUserRepo.findIdsByTimezone.mockResolvedValue(['u1', 'u2']);
+      const autoClose = jest.spyOn(service, 'autoClose').mockResolvedValue(undefined);
+
+      await service.processMonthlyClosures();
+
+      expect(mockUserRepo.findIdsByTimezone).toHaveBeenCalledTimes(1);
+      expect(mockUserRepo.findIdsByTimezone).toHaveBeenCalledWith('America/Bogota');
+      expect(autoClose).toHaveBeenCalledWith('u1', 'America/Bogota');
+      expect(autoClose).toHaveBeenCalledWith('u2', 'America/Bogota');
+    });
+
+    it('no consulta usuarios fuera de ese momento y sigue si un cierre falla', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-15T05:02:00Z'));
+      mockUserRepo.findDistinctTimezones.mockResolvedValue(['America/Bogota']);
+      await service.processMonthlyClosures();
+      expect(mockUserRepo.findIdsByTimezone).not.toHaveBeenCalled();
+
+      jest.setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockUserRepo.findIdsByTimezone.mockResolvedValue(['u1', 'u2']);
+      const autoClose = jest
+        .spyOn(service, 'autoClose')
+        .mockRejectedValueOnce(new Error('falla'))
+        .mockResolvedValue(undefined);
+      await service.processMonthlyClosures();
+      expect(autoClose).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('autoClose', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('consulta los vencidos solo del dueño y cierra exactamente esos', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset();
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'b-1', ownerId: 'u1' }),
+        makeBudget({ id: 'b-2', ownerId: 'u1' }),
+      ]);
+      mockBudgetRepo.close.mockResolvedValue(undefined);
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(mockBudgetRepo.findActiveExpired).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.findActiveExpired).toHaveBeenCalledWith(2026, 12, 'u1');
+      expect(mockBudgetRepo.close.mock.calls).toEqual([['b-1'], ['b-2']]);
+    });
+
+    it('si un cierre falla sigue con los demás', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset();
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'b-1' }),
+        makeBudget({ id: 'b-2' }),
+      ]);
+      mockBudgetRepo.close.mockRejectedValueOnce(new Error('falla')).mockResolvedValue(undefined);
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(mockBudgetRepo.close).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('autoClose: presupuesto del mes en curso', () => {
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(new Date('2027-01-01T05:02:00Z'));
+      mockBudgetRepo.findActiveExpired.mockReset();
+      mockBudgetRepo.close.mockReset().mockResolvedValue(undefined);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('crea el del mes en curso clonando el cerrado, sin activarlo', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      const create = jest
+        .spyOn(service, 'createMonthlyBudget')
+        .mockResolvedValue(makeBudget({ id: 'ene' }));
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith({
+        userId: 'u1',
+        month: 1,
+        year: 2027,
+        mode: 'clone',
+        sourceBudgetId: 'dic',
+      });
+      expect(mockBudgetRepo.active).not.toHaveBeenCalled();
+    });
+
+    it('es idempotente: si ya existe el del mes no falla y lo registra como info', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      jest.spyOn(service, 'createMonthlyBudget').mockRejectedValue(new ConflictException('dup'));
+
+      await expect(service.autoClose('u1', 'America/Bogota')).resolves.toBeUndefined();
+
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringContaining('Ya existe presupuesto'),
+      );
+    });
+
+    it('si la creación falla el cierre queda hecho y solo se registra el error', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      jest.spyOn(service, 'createMonthlyBudget').mockRejectedValue(new Error('boom'));
+
+      await expect(service.autoClose('u1', 'America/Bogota')).resolves.toBeUndefined();
+
+      expect(mockBudgetRepo.close).toHaveBeenCalledWith('dic');
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringContaining('Error creando el presupuesto'),
+      );
+    });
+
+    it('con varios vencidos crea uno solo, clonando el más reciente', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'oct', month: 'Octubre', year: 2026, ownerId: 'u1' }),
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026, ownerId: 'u1' }),
+        makeBudget({ id: 'nov', month: 'Noviembre', year: 2026, ownerId: 'u1' }),
+      ]);
+      const create = jest
+        .spyOn(service, 'createMonthlyBudget')
+        .mockResolvedValue(makeBudget({ id: 'ene' }));
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ sourceBudgetId: 'dic' }));
+    });
+
+    it('no clona si el cierre falló', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([
+        makeBudget({ id: 'dic', month: 'Diciembre', year: 2026 }),
+      ]);
+      mockBudgetRepo.close.mockRejectedValueOnce(new Error('falla'));
+      const create = jest.spyOn(service, 'createMonthlyBudget');
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('sin vencidos no crea nada', async () => {
+      mockBudgetRepo.findActiveExpired.mockResolvedValue([]);
+      const create = jest.spyOn(service, 'createMonthlyBudget');
+
+      await service.autoClose('u1', 'America/Bogota');
+
+      expect(create).not.toHaveBeenCalled();
     });
   });
 });

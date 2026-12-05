@@ -2,11 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { getMoneyStrategy } from '@/common/money/money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 
 import { PlannedIncome } from '../../domain/income-planned';
 import { IncomeSource } from '../../domain/incomes';
 import { PlannedIncomeRepository } from '../../domain/repositories/incomes-planned.repository';
+import { IncomesEntity } from '../database/entities/incomes.entity';
 import { PlannedIncomeEntity } from '../database/entities/incomes-planned.entity';
 import { PlannedIncomeMapper } from '../mapper/planned-income.mapper';
 
@@ -16,6 +18,8 @@ export class PlannedIncomeRepositoryImpl implements PlannedIncomeRepository {
   constructor(
     @InjectRepository(PlannedIncomeEntity)
     private readonly plannedIncomesRepository: Repository<PlannedIncomeEntity>,
+    @InjectRepository(IncomesEntity)
+    private readonly incomeSourcesRepository: Repository<IncomesEntity>,
     private readonly logger: LoggerProviderService,
   ) {}
 
@@ -38,12 +42,25 @@ export class PlannedIncomeRepositoryImpl implements PlannedIncomeRepository {
     return PlannedIncomeMapper.toDomain(complete ?? saved);
   }
 
+  async generateFromActiveSources(
+    budgetId: string,
+    userId: string,
+    year: number,
+    month: number,
+    currency?: string,
+  ): Promise<void> {
+    const sources = await this.incomeSourcesRepository.find({ where: { userId, isActive: true } });
+    if (!sources.length) return;
+    await this.generateIncomesPlannedForBudget(budgetId, sources, year, month, currency);
+  }
+
   /** `month` en base 0 (enero = 0, diciembre = 11), igual que Date#getMonth. */
   async generateIncomesPlannedForBudget(
     budgetId: string,
     incomes: IncomeSource[],
     year: number,
     month: number,
+    currency?: string,
   ): Promise<void> {
     this.logger.info(this.context, 'Frecuencia' + ' ' + incomes);
     const plannedIncomes: PlannedIncomeEntity[] = [];
@@ -66,9 +83,12 @@ export class PlannedIncomeRepositoryImpl implements PlannedIncomeRepository {
         );
       }
       if (frequency === 'biweekly') {
-        const splitAmount = amount / paymentDays.length;
+        const splitAmounts = getMoneyStrategy(currency).allocate(
+          Number(amount),
+          paymentDays.map(() => 1),
+        );
 
-        for (const day of paymentDays) {
+        for (const [index, day] of paymentDays.entries()) {
           const date = new Date(year, month, day);
 
           plannedIncomes.push(
@@ -77,7 +97,7 @@ export class PlannedIncomeRepositoryImpl implements PlannedIncomeRepository {
               incomeSourceId: source.id,
               source: source.source,
               incomeSource: source,
-              amount: splitAmount,
+              amount: splitAmounts[index],
               date,
               status: 'PENDING',
             }),

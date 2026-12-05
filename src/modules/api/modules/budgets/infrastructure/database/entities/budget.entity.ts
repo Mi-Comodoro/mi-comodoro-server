@@ -44,6 +44,10 @@ export class BudgetEntity implements Budget {
   @Column({ name: 'is_default', nullable: false, default: false })
   isDefault: boolean;
 
+  /** Desde cuándo está pausado el ahorro del presupuesto (plan de recuperación); nulo si no lo está */
+  @Column({ name: 'savings_paused_at', type: 'timestamptz', nullable: true })
+  savingsPausedAt: Date | null;
+
   @Column({ name: 'needs', nullable: false })
   needsLimit: number;
   @Column({ name: 'wants', nullable: false })

@@ -125,6 +125,20 @@ export class BudgetRepositoryImpl implements BudgetRepository {
             SELECT COALESCE(SUM(transaction.amount), 0)
             FROM transactions transaction
             WHERE transaction.budget_id = budget.id
+              AND transaction.type = $1
+              AND transaction.planned_income_id IS NOT NULL
+          ) AS "receivedFromPlannedIncome",
+          (
+            SELECT COALESCE(SUM(transaction.amount), 0)
+            FROM transactions transaction
+            WHERE transaction.budget_id = budget.id
+              AND transaction.type = $1
+              AND transaction.planned_income_id IS NULL
+          ) AS "additionalIncome",
+          (
+            SELECT COALESCE(SUM(transaction.amount), 0)
+            FROM transactions transaction
+            WHERE transaction.budget_id = budget.id
               AND transaction.type = $2
           ) AS "totalExpenses",
           (
@@ -161,6 +175,8 @@ export class BudgetRepositoryImpl implements BudgetRepository {
       status: string;
       expectedIncome: string;
       receivedIncome: string;
+      receivedFromPlannedIncome: string;
+      additionalIncome: string;
       totalExpenses: string;
       totalSavings: string;
     }>;
@@ -171,6 +187,8 @@ export class BudgetRepositoryImpl implements BudgetRepository {
       status: row.status,
       expectedIncome: Number(row.expectedIncome ?? 0),
       receivedIncome: Number(row.receivedIncome ?? 0),
+      receivedFromPlannedIncome: Number(row.receivedFromPlannedIncome ?? 0),
+      additionalIncome: Number(row.additionalIncome ?? 0),
       totalExpenses: Number(row.totalExpenses ?? 0),
       totalSavings: Number(row.totalSavings ?? 0),
     }));
@@ -213,10 +231,14 @@ export class BudgetRepositoryImpl implements BudgetRepository {
     }
   }
 
-  async findActiveExpired(currentYear: number, currentMonth: number): Promise<Budget[]> {
+  async findActiveExpired(
+    currentYear: number,
+    currentMonth: number,
+    ownerId?: string,
+  ): Promise<Budget[]> {
     this.logger.info(
       this.context,
-      `Finding active expired budgets before ${currentYear}-${currentMonth}`,
+      `Finding active expired budgets before ${currentYear}-${currentMonth}${ownerId ? ` for owner ${ownerId}` : ''}`,
     );
 
     const rows = await this.budgetRepository.query(
@@ -244,8 +266,9 @@ export class BudgetRepositoryImpl implements BudgetRepository {
             END < $2
           )
         )
+        AND ($3::uuid IS NULL OR owner_id = $3::uuid)
       `,
-      [currentYear, currentMonth],
+      [currentYear, currentMonth, ownerId ?? null],
     );
 
     return rows as Budget[];

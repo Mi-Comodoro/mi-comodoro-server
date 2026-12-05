@@ -10,6 +10,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 
+import { AllowPendingDeletion } from '@/common/decorators/allow-pending-deletion.decorator';
 import { ApiErrorResponse } from '@/common/decorators/api-error.response';
 import { CurrentUser } from '@/common/decorators/current-user.request';
 import { usePassword } from '@/common/utils';
@@ -43,7 +44,10 @@ export class AuthController {
   @Throttle({ short: { ttl: 60_000, limit: 20 } })
   @ApiOperation({ summary: 'Registrar un nuevo usuario local' })
   @ApiCreatedResponse({ type: SignUpResponseDto })
-  @ApiErrorResponse(400, 'Invalid request data')
+  @ApiErrorResponse(
+    400,
+    'Datos inválidos, falta alguna de las dos aceptaciones (error ConsentsRequired) o la versión que vio la persona ya no es la vigente (error ConsentVersionOutdated)',
+  )
   @ApiErrorResponse(409, 'User already exists')
   async signup(
     @Body() body: SignUpDto,
@@ -67,6 +71,11 @@ export class AuthController {
       handle: body.handle,
       passwordHash: hash,
       acceptedPolicyVersion: body.acceptedPolicyVersion,
+      acceptedDataProcessing: body.acceptedDataProcessing,
+      dataProcessingVersion: body.dataProcessingVersion,
+      acceptedAdultAndTerms: body.acceptedAdultAndTerms,
+      adultAndTermsVersion: body.adultAndTermsVersion,
+      inviteToken: body.inviteToken,
     };
     return await this.authService.signup(data, userAgent, { ip: req.ip });
   }
@@ -78,7 +87,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Iniciar sesion con email y contrasena' })
   @ApiOkResponse({ type: SignInResponseDto })
   @ApiErrorResponse(400, 'Invalid request data')
-  @ApiErrorResponse(404, 'User not found')
+  @ApiErrorResponse(401, 'Wrong email or password')
   async signin(@Body() body: SignInDto, @Headers('user-agent') userAgent?: string) {
     this.logger.info(this.context, 'Logging into the user user-profile');
     return await this.authService.signin(body, userAgent);
@@ -89,7 +98,10 @@ export class AuthController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Iniciar sesion con Google usando un Firebase ID token' })
   @ApiOkResponse({ type: GoogleSignInResponseDto })
-  @ApiErrorResponse(400, 'Invalid request data')
+  @ApiErrorResponse(
+    400,
+    'Datos inválidos o, SOLO al crear la cuenta, falta alguna de las dos aceptaciones (ConsentsRequired) o su versión no es la vigente (ConsentVersionOutdated)',
+  )
   async loginWithGoogle(
     @Body() body: GoogleSignInDto,
     @Req() req: Request,
@@ -124,6 +136,7 @@ export class AuthController {
 
   @Post('/logout')
   @UseGuards(AuthGuard('jwt'))
+  @AllowPendingDeletion()
   @HttpCode(200)
   @ApiBearerAuth('bearerAuth')
   @ApiOperation({ summary: 'Cerrar sesion e invalidar los tokens activos del usuario' })

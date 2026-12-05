@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsDate,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -13,6 +14,9 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+import { transformDateOnly } from '@/common/helpers/date.helpers';
+
+import { GOAL_REASON_INVALID_MESSAGE, GOAL_REASONS } from '../../domain/goal-reasons';
 import { GoalStatus, SavingGoal } from '../../domain/savings-goals';
 
 export class SavingsGoalsCreateDto implements SavingGoal {
@@ -22,24 +26,27 @@ export class SavingsGoalsCreateDto implements SavingGoal {
   name: string;
 
   @ApiProperty({
-    example: 'Vivienda (Compra/Reforma)',
-    description: 'Motivo del ahorro (basado en la lista predefinida)',
+    example: 'home',
+    enum: GOAL_REASONS,
+    description: 'Motivo del ahorro: una de las claves de la lista predefinida',
   })
   @IsString()
   @IsNotEmpty()
+  @IsIn(GOAL_REASONS, { message: GOAL_REASON_INVALID_MESSAGE })
   reason: string;
 
   @ApiProperty({ example: 5000, description: 'Monto total (opcional)', required: false })
   @ValidateIf((o) => o.targetAmount !== undefined && o.targetAmount !== null)
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(1)
   targetAmount?: number;
 
   @ApiProperty({ example: '2025-12-31', description: 'Fecha objetivo (opcional)', required: false })
   @ValidateIf((o) => o.targetDate !== undefined && o.targetDate !== null)
-  @Type(() => Date)
+  @Transform(transformDateOnly)
   @IsDate()
-  @MinDate(new Date())
+  // Función: el límite se calcula en cada validación, no una sola vez al cargar el módulo
+  @MinDate(() => new Date())
   targetDate?: Date;
 
   @ApiProperty({ example: true, default: true })

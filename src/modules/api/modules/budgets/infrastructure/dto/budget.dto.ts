@@ -1,17 +1,22 @@
-import { ApiProperty, ApiResponseProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiResponseProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   Max,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 import { Budget } from '../../domain/budget';
+import { CustomBucketDto } from './update-budget.dto';
 
 class BudgetResponseData implements Budget {
   @ApiResponseProperty({
@@ -124,6 +129,12 @@ export class BudgetHistoricalSummaryItemDto {
   @ApiResponseProperty({ type: 'number', example: 4200000 })
   receivedIncome: number;
 
+  @ApiResponseProperty({ type: 'number', example: 4000000 })
+  receivedFromPlannedIncome: number;
+
+  @ApiResponseProperty({ type: 'number', example: 200000 })
+  additionalIncome: number;
+
   @ApiResponseProperty({ type: 'number', example: 2100000 })
   totalExpenses: number;
 
@@ -193,4 +204,44 @@ export class CreateBudgetDto {
   @IsNotEmpty()
   @MinLength(3)
   name?: string;
+
+  @ApiPropertyOptional({
+    example: 'BALANCED',
+    enum: ['BALANCED', 'CUSTOM'],
+    description: 'Solo con mode=empty. Si falta, BALANCED.',
+  })
+  @IsOptional()
+  @IsIn(['BALANCED', 'CUSTOM'])
+  strategy?: 'BALANCED' | 'CUSTOM';
+
+  @ApiPropertyOptional({ example: 50, description: 'Solo con mode=empty. Porcentaje (0-100).' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  needsLimit?: number;
+
+  @ApiPropertyOptional({ example: 30, description: 'Solo con mode=empty. Porcentaje (0-100).' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  wantsLimit?: number;
+
+  @ApiPropertyOptional({ example: 20, description: 'Solo con mode=empty. Porcentaje (0-100).' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  savingsLimit?: number;
+
+  @ApiPropertyOptional({
+    type: [CustomBucketDto],
+    description: 'Solo con mode=empty y estrategia CUSTOM.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CustomBucketDto)
+  customBuckets?: CustomBucketDto[];
 }

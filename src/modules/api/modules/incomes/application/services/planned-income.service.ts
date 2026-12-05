@@ -1,19 +1,28 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, Not } from 'typeorm';
 
+import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { PlannedSavingEntity } from '@/modules/api/modules/savings/infrastructure/database/entities/saving-planned.entity';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 
 import { AccountRepository } from '../../../accounts/domain/repositories/account.respository';
 import { Budget } from '../../../budgets/domain/budget';
+import { assertBudgetEditableForUser } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { CategoryRepository } from '../../../categories/domain/repositories/category.repository';
 import { SavingAllocationRepository } from '../../../savings/domain/repositories/allocation.repository';
 import { PlannedSavingRepository } from '../../../savings/domain/repositories/planned.repository';
 import { PlannedSaving, PlannedSavingStatus } from '../../../savings/domain/savings-planned';
 import { TransactionRepository } from '../../../transactions/domain/repositories/transaction.repository';
+import { UserRepository } from '../../../users/domain/user.repository';
 import { PlannedIncome } from '../../domain/income-planned';
 import { PlannedIncomeRepository } from '../../domain/repositories/incomes-planned.repository';
 import { PlannedIncomeEntity } from '../../infrstructure/database/entities/incomes-planned.entity';
@@ -35,6 +44,7 @@ export class PlannedIncomeService {
     private readonly categoryRepository: CategoryRepository,
     @Inject('AccountRepository')
     private readonly accountRepository: AccountRepository,
+    @Inject('UserRepository') private readonly userRepository: UserRepository,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
@@ -69,7 +79,7 @@ export class PlannedIncomeService {
       `Creating manual planned income for budget: ${data.budgetId}, source: ${data.source}`,
     );
 
-    await this.assertBudgetOwner(data.budgetId, userId);
+    await this.assertBudgetOwner(data.budgetId, userId, true);
 
     if (!data.source?.trim()) {
       throw new BadRequestException('Source is required');
@@ -94,6 +104,11 @@ export class PlannedIncomeService {
     source: string;
     budgetId: string;
     date: Date;
+    /** Por defecto true: genera los ahorros planeados con el reparto por meta, como «Recibir» */
+    createSavingsPlan?: boolean;
+    /** Categoría del ingreso; si falta se usa la categoría de ingresos por defecto */
+    categoryId?: string;
+    description?: string;
   }) {
     this.logger.info(
       this.context,
@@ -105,13 +120,11 @@ export class PlannedIncomeService {
       throw new NotFoundException('Budget not found');
     }
 
-    if (budget.status !== 'ACTIVE') {
-      throw new BadRequestException('Budget is not active');
-    }
-
     if (budget.ownerId !== data.userId) {
       throw new NotFoundException('Budget not found');
     }
+
+    await assertBudgetEditableForUser(this.userRepository, data.userId, budget);
 
     if (!data.source?.trim()) {
       throw new BadRequestException('Source is required');
@@ -126,15 +139,26 @@ export class PlannedIncomeService {
       source: data.source.trim(),
       budgetId: data.budgetId,
       date: data.date,
+      categoryId: data.categoryId,
+      description: data.description?.trim() || undefined,
     };
 
-    const transaction = await this.createIncomeTransaction(unplannedIncome, budget);
-    const plannedSavings = await this.generatePlannedSavings(unplannedIncome, budget);
+    // Un ingreso recibido solo entra en un presupuesto activo, con o sin plan de ahorro
+    if (budget.status !== 'ACTIVE') {
+      throw new BadRequestException('Budget is not active');
+    }
 
-    return {
-      transaction,
-      plannedSavings,
-    };
+    if (data.createSavingsPlan === false) {
+      const transaction = await this.createIncomeTransaction(unplannedIncome, budget);
+      return { transaction, plannedSavings: [] as PlannedSaving[] };
+    }
+
+    // Ingreso y plan de ahorro se guardan juntos: si el plan no se puede generar, no queda el ingreso
+    return await this.dataSource.transaction(async (manager) => {
+      const transaction = await this.createIncomeTransaction(unplannedIncome, budget, manager);
+      const plannedSavings = await this.generatePlannedSavings(unplannedIncome, budget, manager);
+      return { transaction, plannedSavings };
+    });
   }
 
   async markAsReceive(id: string, userId: string) {
@@ -144,12 +168,24 @@ export class PlannedIncomeService {
       throw new NotFoundException('Planned Income not Fond');
     }
 
-    const budget = await this.assertBudgetOwner(existingPlannedIncome.budgetId, userId);
+    const budget = await this.assertBudgetOwner(existingPlannedIncome.budgetId, userId, true);
+
+    if (existingPlannedIncome.status === 'RECEIVED') {
+      throw new ConflictException('Planned income already received');
+    }
 
     let plannedSavings: PlannedSaving[];
 
     await this.dataSource.transaction(async (manager) => {
-      await manager.update(PlannedIncomeEntity, { id }, { status: 'RECEIVED' });
+      // Condicional: si otra llamada lo marcó entre la lectura y este punto, no crea otra transacción
+      const marked = await manager.update(
+        PlannedIncomeEntity,
+        { id, status: Not('RECEIVED') },
+        { status: 'RECEIVED' },
+      );
+      if (!marked.affected) {
+        throw new ConflictException('Planned income already received');
+      }
       await this.createIncomeTransaction(existingPlannedIncome, budget, manager);
       plannedSavings = await this.generatePlannedSavings(existingPlannedIncome, budget, manager);
     });
@@ -196,12 +232,18 @@ export class PlannedIncomeService {
       throw new BadRequestException('Allocations must sum 100%');
     }
 
-    const domainRows = allocations.map((item) => {
+    const strategy = await findUserMoneyStrategy(this.dataSource, budget.ownerId);
+    const amounts = strategy.allocate(
+      totalSavings,
+      allocations.map((item) => Number(item.percentage)),
+    );
+
+    const domainRows = allocations.map((item, index) => {
       if (!item.goal?.accountId) {
         throw new BadRequestException(`Goal ${item.goalId} has no account assigned`);
       }
 
-      const amount = Number((totalSavings * (item.percentage / 100)).toFixed(2));
+      const amount = amounts[index];
 
       return {
         plannedIncomeId: plannedIncome.id,
@@ -209,7 +251,8 @@ export class PlannedIncomeService {
         accountId: item.goal.accountId,
         budgetId: plannedIncome.budgetId as string,
         amount,
-        status: PlannedSavingStatus.PENDING,
+        // Con el ahorro pausado (plan de recuperación) se registra como omitido: queda el rastro y no cuenta
+        status: budget.savingsPausedAt ? PlannedSavingStatus.SKIPPED : PlannedSavingStatus.PENDING,
         date: plannedIncome.date as Date,
         isAutoGenerated: true,
       };
@@ -247,15 +290,22 @@ export class PlannedIncomeService {
   }
 
   private async createIncomeTransaction(
-    plannedIncome: Partial<PlannedIncome & { source: string }>,
+    plannedIncome: Partial<
+      PlannedIncome & { source: string; categoryId?: string; description?: string }
+    >,
     budget: Budget,
     manager?: EntityManager,
   ) {
     this.logger.info(this.context, 'Creating income transaction');
 
-    const incomeCategory = await this.categoryRepository.findByType('income');
+    // Si el ingreso trae categoría se respeta (debe existir); si no, la de ingresos por defecto
+    const incomeCategory = plannedIncome.categoryId
+      ? await this.categoryRepository.findById(plannedIncome.categoryId)
+      : await this.categoryRepository.findByType('income');
     if (!incomeCategory) {
-      throw new NotFoundException('Income category not found');
+      throw new NotFoundException(
+        plannedIncome.categoryId ? 'Category not found' : 'Income category not found',
+      );
     }
 
     const primaryAccount = await this.accountRepository.findPrimaryByUserId(
@@ -269,6 +319,7 @@ export class PlannedIncomeService {
       budgetId: plannedIncome.budgetId,
       userId: budget.ownerId,
       categoryId: incomeCategory.id,
+      description: plannedIncome.description,
       type: 'income' as const,
       transactionDate: plannedIncome.date ?? new Date(),
       toAccountId: primaryAccount?.id,
@@ -288,14 +339,21 @@ export class PlannedIncomeService {
       throw new NotFoundException('Planned Income not found');
     }
 
-    await this.assertBudgetOwner(plannedIncome.budgetId, userId);
+    await this.assertBudgetOwner(plannedIncome.budgetId, userId, true);
     await this.plannedIncomeRepository.delete(id);
   }
 
-  private async assertBudgetOwner(budgetId: string, userId: string): Promise<Budget> {
+  private async assertBudgetOwner(
+    budgetId: string,
+    userId: string,
+    mustBeEditable = false,
+  ): Promise<Budget> {
     const budget = await this.budgetRepository.findById(budgetId);
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Budget not found');
+    }
+    if (mustBeEditable) {
+      await assertBudgetEditableForUser(this.userRepository, userId, budget);
     }
 
     return budget;
