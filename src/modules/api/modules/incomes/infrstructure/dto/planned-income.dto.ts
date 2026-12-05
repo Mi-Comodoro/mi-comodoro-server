@@ -1,6 +1,16 @@
-import { ApiProperty, ApiResponseProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiResponseProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDate, IsDateString, IsNotEmpty, IsNumber, IsString, IsUUID, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsDate,
+  IsDateString,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+} from 'class-validator';
 
 import { PlannedSavingStatus } from '../../../savings/domain/savings-planned';
 import { INCOME_STATUS } from '../../domain/income-planned';
@@ -231,6 +241,16 @@ export class CreateUnplannedIncomeDto {
   })
   @IsDateString()
   date: string;
+
+  @ApiPropertyOptional({
+    type: 'boolean',
+    default: true,
+    description:
+      'Si es false solo registra el ingreso, sin generar los ahorros planeados. Por defecto los genera con el reparto por meta, igual que al recibir un ingreso planificado',
+  })
+  @IsOptional()
+  @IsBoolean()
+  createSavingsPlan?: boolean;
 }
 export class CreateManualPlannedIncomeDto {
   @ApiProperty({

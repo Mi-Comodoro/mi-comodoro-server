@@ -74,6 +74,7 @@ export class PlannedIncomeController {
       source: body.source,
       budgetId: body.budgetId,
       date: parseDateOnly(body.date),
+      createSavingsPlan: body.createSavingsPlan,
     });
   }
 

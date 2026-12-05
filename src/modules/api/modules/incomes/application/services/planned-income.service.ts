@@ -104,6 +104,8 @@ export class PlannedIncomeService {
     source: string;
     budgetId: string;
     date: Date;
+    /** Por defecto true: genera los ahorros planeados con el reparto por meta, como «Recibir» */
+    createSavingsPlan?: boolean;
   }) {
     this.logger.info(
       this.context,
@@ -136,13 +138,22 @@ export class PlannedIncomeService {
       date: data.date,
     };
 
-    const transaction = await this.createIncomeTransaction(unplannedIncome, budget);
-    const plannedSavings = await this.generatePlannedSavings(unplannedIncome, budget);
+    // Un ingreso recibido solo entra en un presupuesto activo, con o sin plan de ahorro
+    if (budget.status !== 'ACTIVE') {
+      throw new BadRequestException('Budget is not active');
+    }
 
-    return {
-      transaction,
-      plannedSavings,
-    };
+    if (data.createSavingsPlan === false) {
+      const transaction = await this.createIncomeTransaction(unplannedIncome, budget);
+      return { transaction, plannedSavings: [] as PlannedSaving[] };
+    }
+
+    // Ingreso y plan de ahorro se guardan juntos: si el plan no se puede generar, no queda el ingreso
+    return await this.dataSource.transaction(async (manager) => {
+      const transaction = await this.createIncomeTransaction(unplannedIncome, budget, manager);
+      const plannedSavings = await this.generatePlannedSavings(unplannedIncome, budget, manager);
+      return { transaction, plannedSavings };
+    });
   }
 
   async markAsReceive(id: string, userId: string) {
