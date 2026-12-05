@@ -20,6 +20,8 @@ export class TransactionMapper {
       billId: entity.billId,
       plannedExpenseId: entity.plannedExpenseId,
       plannedIncomeId: entity.plannedIncomeId,
+      plannedSavingId: entity.plannedSavingId,
+      carriedFromBudgetId: entity.carriedFromBudgetId,
       accountId: entity.accountId,
       savingGoalId: entity.savingGoalId,
       fromAccountId: entity.fromAccountId,

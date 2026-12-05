@@ -601,7 +601,7 @@ export class BudgetService {
     const rows = await this.dataSource.query<{ type: string; total: string }[]>(
       `SELECT type, COALESCE(SUM(amount), 0) AS total
        FROM transactions
-       WHERE budget_id = $1 AND nulled_at IS NULL
+       WHERE budget_id = $1 AND nulled_at IS NULL AND carried_from_budget_id IS NULL
        GROUP BY type`,
       [budgetId],
     );
