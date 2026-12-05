@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 
@@ -112,9 +112,15 @@ describe('PlannedSavingService', () => {
       await expect(service.create('user-1', baseDto as never)).rejects.toThrow(NotFoundException);
     });
 
-    it('throws ForbiddenException when user is not the budget owner', async () => {
-      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'other-user' }));
-      await expect(service.create('user-1', baseDto as never)).rejects.toThrow(ForbiddenException);
+    it('responde igual (404 «Budget not found») si el presupuesto no existe o es ajeno', async () => {
+      mockBudgetRepo.findById.mockResolvedValueOnce(null);
+      const missing = await service.create('user-1', baseDto as never).catch((e: unknown) => e);
+      mockBudgetRepo.findById.mockResolvedValueOnce(makeBudget({ ownerId: 'other-user' }));
+      const foreign = await service.create('user-1', baseDto as never).catch((e: unknown) => e);
+      expect(missing).toBeInstanceOf(NotFoundException);
+      expect(foreign).toBeInstanceOf(NotFoundException);
+      expect((foreign as Error).message).toBe('Budget not found');
+      expect((foreign as Error).message).toBe((missing as Error).message);
     });
 
     it('throws BadRequestException when budget is not active', async () => {

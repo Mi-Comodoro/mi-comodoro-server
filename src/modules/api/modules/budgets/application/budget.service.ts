@@ -610,14 +610,9 @@ export class BudgetService {
     if (sourceBudgetId) {
       const sourceBudget = await this.budgetRepository.findById(sourceBudgetId);
 
-      if (!sourceBudget) {
-        return null;
-      }
-
-      if (sourceBudget.financesId !== financesId) {
-        throw new BadRequestException(
-          'Source budget does not belong to the authenticated finances',
-        );
+      // Inexistente y ajeno responden igual: no se revela si el presupuesto existe.
+      if (!sourceBudget || sourceBudget.financesId !== financesId) {
+        throw new NotFoundException('Budget not found');
       }
 
       return sourceBudget;

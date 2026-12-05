@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -111,7 +105,7 @@ export class TransactionService {
 
     if (dto.accountId) {
       const account = await this.accountRepository.findByIdAndUser(dto.accountId, userId);
-      if (!account) throw new ForbiddenException('Account does not belong to user');
+      if (!account) throw new NotFoundException('Account not found');
     }
 
     // Validar que el amount sea positivo

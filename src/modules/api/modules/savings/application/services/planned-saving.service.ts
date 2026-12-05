@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { roundMoney } from '@/common/helpers/money.helpers';
@@ -61,7 +55,7 @@ export class PlannedSavingService {
   async create(userId: string, dto: CreatePlannedSavingDto): Promise<PlannedSaving[]> {
     const budget = await this.budgetRepository.findById(dto.budgetId);
     if (!budget) throw new NotFoundException('Budget not found');
-    if (budget.ownerId !== userId) throw new ForbiddenException('Budget not found');
+    if (budget.ownerId !== userId) throw new NotFoundException('Budget not found');
     await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     let savingDate = new Date();
