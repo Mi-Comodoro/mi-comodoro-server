@@ -273,12 +273,7 @@ export class GoalsService {
     return await this.dataSource.transaction(async (manager) => {
       await lockBudgetRow(manager, budgetId);
 
-      // 4.1 El aporte no puede superar el saldo disponible del presupuesto.
-      //     Los intereses (tipo 'interest') no suman ni restan al saldo.
-      const totals = await this.transactionRepository.getBudgetTotals(budgetId, manager);
-      assertSufficientBalance(totals, dto.amount);
-
-      // 4.2 Ahorro planificado pendiente más antiguo de esta meta en el mes:
+      // 4.1 Ahorro planificado pendiente más antiguo de esta meta en el mes:
       //     - si el aporte lo cubre (monto >= plan), ese plan se completa (no se duplica el ahorro)
       //     - si es parcial, se crea la fila completada y el plan queda pendiente solo por el resto,
       //       así el objetivo del mes no se infla
@@ -288,6 +283,13 @@ export class GoalsService {
         take: 1,
       });
       const pendingPlanAmount = Number(pendingPlan?.amount ?? 0);
+
+      // 4.2 El aporte no puede superar el saldo disponible del presupuesto. La parte que cubre el
+      //     plan pendiente ya está separada (fuera del Disponible): solo el exceso debe caber.
+      //     Los intereses (tipo 'interest') no suman ni restan al saldo.
+      const totals = await this.transactionRepository.getBudgetTotals(budgetId, manager);
+      assertSufficientBalance(totals, dto.amount, Math.min(dto.amount, pendingPlanAmount));
+
       const coveredPlan = pendingPlan && dto.amount >= pendingPlanAmount ? pendingPlan : undefined;
       const partialPlan = pendingPlan && !coveredPlan ? pendingPlan : undefined;
 

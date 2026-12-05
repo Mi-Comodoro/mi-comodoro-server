@@ -122,8 +122,21 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       .groupBy('t.type')
       .getRawMany<{ type: string; total: string }>();
 
+    // Ahorro separado y sin aportar: los planes pendientes del presupuesto
+    const [reservedRow] = await repository.manager.query<{ total: string }[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total
+       FROM planned_savings
+       WHERE budget_id = $1 AND status = 'pending'`,
+      [budgetId],
+    );
+
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
-    return { income: sum('income'), expense: sum('expense'), savings: sum('savings') };
+    return {
+      income: sum('income'),
+      expense: sum('expense'),
+      savings: sum('savings'),
+      reserved: Number(reservedRow?.total ?? 0),
+    };
   }
 
   async softDelete(id: string): Promise<boolean> {
