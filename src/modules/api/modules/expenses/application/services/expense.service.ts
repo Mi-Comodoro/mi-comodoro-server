@@ -16,6 +16,7 @@ import { PlannedSavingEntity } from '../../../savings/infrastructure/database/en
 import {
   assertPlannedExpenseFits,
   assertSufficientBalance,
+  getAvailable,
   PlannedBudgetTotals,
 } from '../../../transactions/domain/budget-balance';
 import { TransactionRepository } from '../../../transactions/domain/repositories/transaction.repository';
@@ -85,7 +86,7 @@ export class ExpenseService {
       savings,
       expenses,
       pendingExpenses,
-      available: real.income - real.expense - real.savings,
+      available: getAvailable(real),
     };
   }
 

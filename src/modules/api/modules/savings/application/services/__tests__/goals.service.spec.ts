@@ -660,6 +660,35 @@ describe('GoalsService', () => {
       expect(mockManager.save).not.toHaveBeenCalled();
     });
 
+    it('el aporte que cubre su plan pendiente se acepta aunque el Disponible sea 0', async () => {
+      arrange({ plans: [{ id: 'plan-1', amount: 200, status: 'pending' }] });
+      mockTransactionRepo.getBudgetTotals.mockResolvedValue({
+        income: 1000,
+        expense: 800,
+        savings: 0,
+        reserved: 200,
+      });
+
+      await expect(
+        service.createContribution('goal-1', 'user-1', baseDto as never),
+      ).resolves.toBeDefined();
+    });
+
+    it('solo el exceso sobre el plan pendiente debe caber en el Disponible', async () => {
+      arrange({ plans: [{ id: 'plan-1', amount: 100, status: 'pending' }] });
+      mockTransactionRepo.getBudgetTotals.mockResolvedValue({
+        income: 1000,
+        expense: 900,
+        savings: 0,
+        reserved: 100,
+      });
+
+      await expect(
+        service.createContribution('goal-1', 'user-1', baseDto as never),
+      ).rejects.toThrow(/No alcanza tu Disponible: \$100,00 están separados para tu ahorro\./);
+      expect(mockManager.save).not.toHaveBeenCalled();
+    });
+
     it('un aporte no registra ingresos: sale del Disponible del presupuesto', async () => {
       arrange();
 
