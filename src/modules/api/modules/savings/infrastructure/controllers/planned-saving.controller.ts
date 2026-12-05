@@ -45,6 +45,18 @@ export class PlannedSavingController {
     return this.plannedSavingService.findByBudget(budgetId, user.userId);
   }
 
+  @Get('budget/:budgetId/fulfillment')
+  @ApiOperation({
+    summary: 'Cumplimiento del ahorro separado: a tiempo, cumplido tarde o pendiente, y % a tiempo',
+  })
+  @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiOkResponse({ description: 'Resumen y estado de cada ahorro planificado' })
+  @ApiErrorResponse(HttpStatus.UNAUTHORIZED, 'No autorizado')
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Presupuesto no encontrado')
+  async fulfillment(@CurrentUser() user: JwtPayload, @Param('budgetId') budgetId: string) {
+    return this.plannedSavingService.getFulfillment(budgetId, user.userId);
+  }
+
   @Patch(':id')
   @ApiOperation({ summary: 'Marcar ahorro planificado como completado' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del ahorro planificado' })
