@@ -268,6 +268,126 @@ describe('BudgetService', () => {
       expect(result.month).toBe('Junio');
     });
 
+    describe('estrategia y límites al crear vacío', () => {
+      const create = (extra: Record<string, unknown>, mode: 'empty' | 'clone' = 'empty') =>
+        service.createMonthlyBudget({
+          userId: 'u-1',
+          month: '6',
+          year: '2024',
+          mode,
+          ...extra,
+        } as never);
+
+      beforeEach(() => {
+        mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+        mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+        mockBudgetRepo.save.mockResolvedValue(makeBudget());
+      });
+
+      const saved = () => mockBudgetRepo.save.mock.calls[0][0];
+
+      it('sin campos se crea como hoy: BALANCED, 50/30 y el ahorro por defecto', async () => {
+        await create({});
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'BALANCED',
+            needsLimit: 50,
+            wantsLimit: 30,
+            status: 'PLANNED',
+          }),
+        );
+        expect(saved().customBuckets).toBeUndefined();
+      });
+
+      it('BALANCED con 50/30/20 y buckets vacíos (lo que manda el formulario)', async () => {
+        await create({
+          strategy: 'BALANCED',
+          needsLimit: 50,
+          wantsLimit: 30,
+          savingsLimit: 20,
+          customBuckets: [],
+        });
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'BALANCED',
+            needsLimit: 50,
+            wantsLimit: 30,
+            savingsLimit: 20,
+          }),
+        );
+      });
+
+      it('CUSTOM guarda estrategia, límites y buckets', async () => {
+        const customBuckets = [
+          { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'Mascotas', percentage: 10 },
+        ];
+
+        await create({
+          strategy: 'CUSTOM',
+          needsLimit: 40,
+          wantsLimit: 20,
+          savingsLimit: 30,
+          customBuckets,
+        });
+
+        expect(saved()).toEqual(
+          expect.objectContaining({
+            strategy: 'CUSTOM',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets,
+          }),
+        );
+      });
+
+      it.each([
+        ['los límites no suman 100', { needsLimit: 50, wantsLimit: 30, savingsLimit: 30 }],
+        ['falta uno de los tres límites', { needsLimit: 50, wantsLimit: 50 }],
+        [
+          'CUSTOM con buckets que no completan 100',
+          {
+            strategy: 'CUSTOM',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets: [
+              { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'X', percentage: 5 },
+            ],
+          },
+        ],
+      ])('rechaza cuando %s', async (_name, extra) => {
+        await expect(create(extra)).rejects.toThrow('Budget limits must add up to 100');
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('rechaza buckets con la estrategia BALANCED', async () => {
+        await expect(
+          create({
+            strategy: 'BALANCED',
+            needsLimit: 40,
+            wantsLimit: 20,
+            savingsLimit: 30,
+            customBuckets: [
+              { id: 'b1b1b1b1-0000-4000-8000-000000000001', name: 'X', percentage: 10 },
+            ],
+          }),
+        ).rejects.toThrow('Custom buckets require the CUSTOM strategy');
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('al duplicar rechaza estrategia y límites con un mensaje claro', async () => {
+        await expect(
+          create({ strategy: 'CUSTOM', sourceBudgetId: 'mio' }, 'clone'),
+        ).rejects.toThrow(
+          'Strategy, limits and custom buckets can only be set when creating an empty budget',
+        );
+        expect(mockBudgetRepo.save).not.toHaveBeenCalled();
+      });
+    });
+
     describe('clonar con presupuesto de origen', () => {
       const clone = (sourceBudgetId: string) =>
         service.createMonthlyBudget({

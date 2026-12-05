@@ -27,7 +27,7 @@ import { PlannedExpenseRepository } from '../../expenses/domain/repositories/exp
 import { FinancesRepository } from '../../finances/domain/repositories/finances.repository';
 import { PlannedIncomeRepository } from '../../incomes/domain/repositories/incomes-planned.repository';
 import { SavingAllocationRepository } from '../../savings/domain/repositories/allocation.repository';
-import { Budget, BudgetStatus } from '../domain/budget';
+import { Budget, BudgetStatus, CustomBucketItem } from '../domain/budget';
 import {
   BUDGET_MONTH_NAMES,
   budgetMonthNumber,
@@ -48,6 +48,12 @@ type CreateBudgetInput = {
   mode: 'empty' | 'clone';
   sourceBudgetId?: string;
   name?: string;
+  /** Solo mode=empty; si faltan, BALANCED con 50/30 y el ahorro por defecto. */
+  strategy?: 'BALANCED' | 'CUSTOM';
+  needsLimit?: number;
+  wantsLimit?: number;
+  savingsLimit?: number;
+  customBuckets?: CustomBucketItem[];
   /** Al duplicar a petición de la persona: el destino solo puede ser el mes siguiente al del origen. */
   requireNextMonth?: boolean;
 };
@@ -93,6 +99,8 @@ export class BudgetService {
       throw new ConflictException('Budget already exists for the selected month and year');
     }
 
+    const overrides = this.resolveEmptyBudgetOverrides(input);
+
     const sourceBudget =
       input.mode === 'clone'
         ? await this.resolveSourceBudget(finances.id, month, year, input.sourceBudgetId)
@@ -104,7 +112,7 @@ export class BudgetService {
 
     const budgetToCreate = sourceBudget
       ? this.buildBudgetFromSource(sourceBudget, input.userId, finances.id, month, year, input.name)
-      : await this.buildEmptyBudget(input.userId, finances.id, month, year, input.name);
+      : await this.buildEmptyBudget(input.userId, finances.id, month, year, input.name, overrides);
 
     // La moneda es la del perfil de la persona, también al clonar un presupuesto anterior
     const createdBudget = await this.budgetRepository.save({
@@ -667,12 +675,57 @@ export class BudgetService {
     }
   }
 
+  /**
+   * Estrategia, límites y buckets pedidos al crear. Solo valen con mode=empty (al duplicar se
+   * rechazan) y deben ser coherentes: los límites (más los buckets en CUSTOM) suman 100 y los
+   * buckets solo existen con la estrategia CUSTOM.
+   */
+  private resolveEmptyBudgetOverrides(input: CreateBudgetInput): Partial<Budget> {
+    const { strategy, needsLimit, wantsLimit, savingsLimit, customBuckets } = input;
+    const provided = [needsLimit, wantsLimit, savingsLimit].filter(
+      (value) => value !== undefined,
+    ).length;
+    const buckets = customBuckets ?? [];
+    if (strategy === undefined && provided === 0 && buckets.length === 0) return {};
+
+    if (input.mode !== 'empty') {
+      throw new BadRequestException(
+        'Strategy, limits and custom buckets can only be set when creating an empty budget',
+      );
+    }
+
+    const resolvedStrategy = strategy ?? 'BALANCED';
+    if (resolvedStrategy === 'BALANCED' && buckets.length > 0) {
+      throw new BadRequestException('Custom buckets require the CUSTOM strategy');
+    }
+    if (provided > 0 && provided < 3) {
+      throw new BadRequestException('Budget limits must add up to 100');
+    }
+    if (provided === 3) {
+      const total =
+        (needsLimit as number) +
+        (wantsLimit as number) +
+        (savingsLimit as number) +
+        buckets.reduce((sum, bucket) => sum + bucket.percentage, 0);
+      if (Math.round(total * 100) !== 10000) {
+        throw new BadRequestException('Budget limits must add up to 100');
+      }
+    }
+
+    return {
+      strategy: resolvedStrategy,
+      ...(provided === 3 ? { needsLimit, wantsLimit, savingsLimit } : {}),
+      ...(resolvedStrategy === 'CUSTOM' ? { customBuckets: buckets } : {}),
+    };
+  }
+
   private async buildEmptyBudget(
     userId: string,
     financesId: string,
     month: string,
     year: number,
     name?: string,
+    overrides: Partial<Budget> = {},
   ): Promise<Partial<Budget>> {
     const savingsLimit = await this.systemConfigService.getNumber('savings_default_pct', 20);
     return {
@@ -688,6 +741,7 @@ export class BudgetService {
       strategy: 'BALANCED',
       frequency: 'monthly',
       status: 'PLANNED',
+      ...overrides,
     };
   }
 
