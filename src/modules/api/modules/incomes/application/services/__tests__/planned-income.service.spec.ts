@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 
@@ -370,6 +370,34 @@ describe('PlannedIncomeService', () => {
       expect(mockPlannedIncomeRepo.delete).toHaveBeenCalledWith('pi-1');
     });
   });
+  describe('markAsReceive: una sola vez', () => {
+    const pending = { id: 'pi-1', budgetId: 'b-1', amount: 1000, status: 'PENDING' };
+
+    beforeEach(() => {
+      mockBudgetRepo.findById.mockResolvedValue({ ...activeBudget, year: 2099, month: 'Enero' });
+    });
+
+    it('rechaza con 409 un ingreso ya recibido sin transaccionar', async () => {
+      mockPlannedIncomeRepo.findById.mockResolvedValue({ ...pending, status: 'RECEIVED' });
+
+      await expect(service.markAsReceive('pi-1', 'u-1')).rejects.toThrow(ConflictException);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('la segunda llamada simultánea no crea otra transacción', async () => {
+      mockPlannedIncomeRepo.findById.mockResolvedValue(pending);
+      const manager = { update: jest.fn().mockResolvedValue({ affected: 0 }), save: jest.fn() };
+      mockDataSource.transaction.mockImplementation(
+        async (work: (m: typeof manager) => Promise<void>) => work(manager),
+      );
+
+      await expect(service.markAsReceive('pi-1', 'u-1')).rejects.toThrow(
+        'Planned income already received',
+      );
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('presupuesto editable', () => {
     // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
     const period = (() => {

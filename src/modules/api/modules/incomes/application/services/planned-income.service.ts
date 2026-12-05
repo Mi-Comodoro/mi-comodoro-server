@@ -1,6 +1,12 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, Not } from 'typeorm';
 
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
@@ -148,10 +154,22 @@ export class PlannedIncomeService {
 
     const budget = await this.assertBudgetOwner(existingPlannedIncome.budgetId, userId, true);
 
+    if (existingPlannedIncome.status === 'RECEIVED') {
+      throw new ConflictException('Planned income already received');
+    }
+
     let plannedSavings: PlannedSaving[];
 
     await this.dataSource.transaction(async (manager) => {
-      await manager.update(PlannedIncomeEntity, { id }, { status: 'RECEIVED' });
+      // Condicional: si otra llamada lo marcó entre la lectura y este punto, no crea otra transacción
+      const marked = await manager.update(
+        PlannedIncomeEntity,
+        { id, status: Not('RECEIVED') },
+        { status: 'RECEIVED' },
+      );
+      if (!marked.affected) {
+        throw new ConflictException('Planned income already received');
+      }
       await this.createIncomeTransaction(existingPlannedIncome, budget, manager);
       plannedSavings = await this.generatePlannedSavings(existingPlannedIncome, budget, manager);
     });
