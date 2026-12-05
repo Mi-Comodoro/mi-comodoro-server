@@ -1,7 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import { roundMoney } from '@/common/helpers/money.helpers';
 import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 import { AccountRepository } from '@/modules/api/modules/accounts/domain/repositories/account.respository';
@@ -13,15 +12,16 @@ import { PlannedIncomeEntity } from '@/modules/api/modules/incomes/infrstructure
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
+import { InterestFrequency } from '../../domain/goal-interest';
 import { SavingAllocationRepository } from '../../domain/repositories/allocation.repository';
 import { GoalHistoryRepository } from '../../domain/repositories/goal-history.repository';
 import { GoalsRepository } from '../../domain/repositories/goals.repository';
 import { PlannedSavingRepository } from '../../domain/repositories/planned.repository';
 import { GoalStatus } from '../../domain/savings-goals';
 import { PlannedSaving, PlannedSavingStatus } from '../../domain/savings-planned';
-import { SavingGoalEntity } from '../../infrastructure/database/entities/saving-goals.entity';
 import { PlannedSavingEntity } from '../../infrastructure/database/entities/saving-planned.entity';
 import { CreatePlannedSavingDto } from '../../infrastructure/dto/create-planned-saving.dto';
+import { GoalInterestService } from './goal-interest.service';
 
 @Injectable()
 export class PlannedSavingService {
@@ -39,6 +39,7 @@ export class PlannedSavingService {
     @Inject('SavingAllocationRepository')
     private readonly allocationRepository: SavingAllocationRepository,
     @Inject('UserRepository') private readonly userRepository: UserRepository,
+    private readonly goalInterestService: GoalInterestService,
     private readonly dataSource: DataSource,
     private readonly logger: LoggerProviderService,
   ) {}
@@ -181,8 +182,10 @@ export class PlannedSavingService {
       budget.ownerId as string,
     );
 
-    // Calculate interest if goal has a linked account with interestRate > 0
-    let interestAmount = 0;
+    // Rendimiento de la cuenta de la meta: se abona al completar el aporte si ya toca según la
+    // frecuencia de la cuenta (mismo cálculo y mismo cierre idempotente que el cron)
+    let annualRate = 0;
+    let frequency: InterestFrequency = 'monthly';
     const today = new Date();
 
     if (goal) {
@@ -190,26 +193,8 @@ export class PlannedSavingService {
         goal.accountId,
         goal.userId as string,
       );
-      const annualRate = Number(account?.interestRate ?? 0);
-
-      if (annualRate > 0) {
-        const completedSavings = await this.plannedSavingRepository.findByGoalId(
-          savingPlanned.savingGoalId!,
-        );
-        const accumulatedAmount = completedSavings
-          .filter((s) => s.status === PlannedSavingStatus.COMPLETED)
-          .reduce((sum, s) => sum + Number(s.amount), 0);
-
-        if (accumulatedAmount > 0) {
-          const periodStart = goal.lastInterestDate ?? goal.createdAt ?? today;
-          const days = Math.floor(
-            (today.getTime() - new Date(periodStart).getTime()) / (1000 * 60 * 60 * 24),
-          );
-          if (days > 0) {
-            interestAmount = this.calculateInterest(accumulatedAmount, annualRate, days);
-          }
-        }
-      }
+      annualRate = Number(account?.interestRate ?? 0);
+      frequency = account?.compoundingFrequency ?? 'monthly';
     }
 
     // Atomic section: saving update + savings tx + optional interest tx + date update
@@ -239,24 +224,15 @@ export class PlannedSavingService {
       });
 
       let interestTx: TransactionEntity | null = null;
-      if (interestAmount > 0 && goal) {
-        this.logger.info(
-          this.context,
-          `Creating interest transaction for goal ${goal.id}: ${interestAmount}`,
-        );
-        interestTx = await manager.save(TransactionEntity, {
-          amount: interestAmount,
-          type: 'interest' as const,
-          source: `Interés: ${goal.name}`,
-          userId: budget.ownerId,
+      if (goal && annualRate > 0) {
+        interestTx = await this.goalInterestService.accrue(manager, {
+          goalId: goal.id as string,
+          annualRatePct: annualRate,
+          frequency,
           budgetId: savingPlanned.budgetId,
-          categoryId: category.id,
-          accountId: savingPlanned.accountId,
-          toAccountId: savingPlanned.accountId,
-          transactionDate: today,
-          savingGoalId: goal.id,
+          categoryId: category.id as string,
+          today,
         });
-        await manager.update(SavingGoalEntity, { id: goal.id }, { lastInterestDate: today });
       }
 
       return interestTx;
@@ -278,10 +254,5 @@ export class PlannedSavingService {
 
     const updated = await this.plannedSavingRepository.findById(id);
     return { savingPlanned: updated!, interestTransaction: result };
-  }
-
-  private calculateInterest(accumulatedAmount: number, annualRate: number, days: number): number {
-    const wholeDays = Math.floor(days);
-    return roundMoney(accumulatedAmount * (Math.pow(1 + annualRate / 100, wholeDays / 365) - 1));
   }
 }

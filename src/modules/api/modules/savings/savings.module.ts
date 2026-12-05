@@ -8,6 +8,7 @@ import { FinancesModule } from '../finances/finances.module';
 import { TransactionModule } from '../transactions/transaction.module';
 import { UsersModule } from '../users/users.module';
 import { SavingAllocationService } from './application/services/allocations.service';
+import { GoalInterestService } from './application/services/goal-interest.service';
 import { GoalWithdrawalService } from './application/services/goal-withdrawal.service';
 import { GoalsService } from './application/services/goals.service';
 import { InterestCronService } from './application/services/interest-cron.service';
@@ -44,6 +45,7 @@ import { PlannedSavingRepositoryImpl } from './infrastructure/repositories/plann
     GoalWithdrawalService,
     SavingAllocationService,
     PlannedSavingService,
+    GoalInterestService,
     InterestCronService,
     {
       provide: 'GoalsRepository',
