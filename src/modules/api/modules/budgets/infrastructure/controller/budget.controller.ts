@@ -308,8 +308,14 @@ export class BudgetController {
   @ApiBearerAuth('bearerAuth')
   @UseGuards(AuthGuard('jwt'))
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Soft delete de un presupuesto (nulledAt)' })
+  @ApiOperation({
+    summary: 'Soft delete de un presupuesto planificado sin movimientos (nulledAt)',
+  })
   @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'El presupuesto tiene movimientos o ya fue activado: no se puede eliminar',
+  )
   @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Budget not found')
   async deleteBudget(@CurrentUser() user: JwtPayload, @Param('budgetId') budgetId: string) {
     this.logger.info(this.context, `Soft deleting budget ${budgetId}`);

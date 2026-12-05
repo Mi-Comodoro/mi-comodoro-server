@@ -248,11 +248,24 @@ export class BudgetService {
 
   async deleteBudget(budgetId: string, userId?: string): Promise<void> {
     this.logger.info(this.context, `Soft deleting budget ${budgetId}`);
-    if (userId) {
-      await this.assertBudgetOwner(budgetId, userId);
-    } else {
-      await this.getBudgetOrThrow(budgetId);
+    const budget = userId
+      ? await this.assertBudgetOwner(budgetId, userId)
+      : await this.getBudgetOrThrow(budgetId);
+
+    // Solo se elimina un presupuesto sin activar y sin movimientos: lo demás es historial
+    const [movements] = await this.dataSource.query<{ total: string }[]>(
+      `SELECT COUNT(*) AS total FROM transactions WHERE budget_id = $1 AND nulled_at IS NULL`,
+      [budgetId],
+    );
+    if (Number(movements?.total ?? 0) > 0) {
+      throw new BadRequestException(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
     }
+    if (budget.status !== 'PLANNED') {
+      throw new BadRequestException('No puedes eliminar este presupuesto porque ya lo activaste.');
+    }
+
     await this.budgetRepository.softDelete(budgetId);
   }
 

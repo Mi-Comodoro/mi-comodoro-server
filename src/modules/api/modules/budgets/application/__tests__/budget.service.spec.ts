@@ -34,7 +34,7 @@ const mockUserRepo = {
   findIdsByTimezone: jest.fn(),
   findTimezoneById: jest.fn().mockResolvedValue('America/Bogota'),
 };
-const mockDataSource = { createQueryRunner: jest.fn() };
+const mockDataSource = { createQueryRunner: jest.fn(), query: jest.fn() };
 const mockSystemConfig = { getNumber: jest.fn().mockResolvedValue(20) };
 const mockLogger = {
   log: jest.fn(),
@@ -103,6 +103,50 @@ describe('BudgetService', () => {
     priv = service as unknown as BudgetServicePrivate;
     jest.clearAllMocks();
     mockSystemConfig.getNumber.mockResolvedValue(20);
+  });
+
+  // ─── deleteBudget ──────────────────────────────────────────────────────────
+  describe('deleteBudget', () => {
+    const arrange = (status: string, movements: number) => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ status } as Partial<Budget>));
+      mockDataSource.query.mockResolvedValueOnce([{ total: String(movements) }]);
+    };
+
+    it('elimina un presupuesto PLANIFICADO sin movimientos', async () => {
+      arrange('PLANNED', 0);
+      await service.deleteBudget('budget-1', 'user-1');
+      expect(mockBudgetRepo.softDelete).toHaveBeenCalledWith('budget-1');
+    });
+
+    it('rechaza uno PLANIFICADO que ya tiene movimientos', async () => {
+      arrange('PLANNED', 2);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it.each(['ACTIVE', 'CLOSED'])('rechaza uno %s con movimientos', async (status) => {
+      arrange(status, 3);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'Este presupuesto ya tiene movimientos y no se puede eliminar.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it.each(['ACTIVE', 'CLOSED'])('rechaza uno %s sin movimientos', async (status) => {
+      arrange(status, 0);
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(
+        'No puedes eliminar este presupuesto porque ya lo activaste.',
+      );
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 si el presupuesto no es del usuario', async () => {
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ ownerId: 'otro' }));
+      await expect(service.deleteBudget('budget-1', 'user-1')).rejects.toThrow(NotFoundException);
+      expect(mockBudgetRepo.softDelete).not.toHaveBeenCalled();
+    });
   });
 
   // ─── resolveMonth ──────────────────────────────────────────────────────────
