@@ -106,6 +106,9 @@ export class PlannedIncomeService {
     date: Date;
     /** Por defecto true: genera los ahorros planeados con el reparto por meta, como «Recibir» */
     createSavingsPlan?: boolean;
+    /** Categoría del ingreso; si falta se usa la categoría de ingresos por defecto */
+    categoryId?: string;
+    description?: string;
   }) {
     this.logger.info(
       this.context,
@@ -136,6 +139,8 @@ export class PlannedIncomeService {
       source: data.source.trim(),
       budgetId: data.budgetId,
       date: data.date,
+      categoryId: data.categoryId,
+      description: data.description?.trim() || undefined,
     };
 
     // Un ingreso recibido solo entra en un presupuesto activo, con o sin plan de ahorro
@@ -285,15 +290,22 @@ export class PlannedIncomeService {
   }
 
   private async createIncomeTransaction(
-    plannedIncome: Partial<PlannedIncome & { source: string }>,
+    plannedIncome: Partial<
+      PlannedIncome & { source: string; categoryId?: string; description?: string }
+    >,
     budget: Budget,
     manager?: EntityManager,
   ) {
     this.logger.info(this.context, 'Creating income transaction');
 
-    const incomeCategory = await this.categoryRepository.findByType('income');
+    // Si el ingreso trae categoría se respeta (debe existir); si no, la de ingresos por defecto
+    const incomeCategory = plannedIncome.categoryId
+      ? await this.categoryRepository.findById(plannedIncome.categoryId)
+      : await this.categoryRepository.findByType('income');
     if (!incomeCategory) {
-      throw new NotFoundException('Income category not found');
+      throw new NotFoundException(
+        plannedIncome.categoryId ? 'Category not found' : 'Income category not found',
+      );
     }
 
     const primaryAccount = await this.accountRepository.findPrimaryByUserId(
@@ -307,6 +319,7 @@ export class PlannedIncomeService {
       budgetId: plannedIncome.budgetId,
       userId: budget.ownerId,
       categoryId: incomeCategory.id,
+      description: plannedIncome.description,
       type: 'income' as const,
       transactionDate: plannedIncome.date ?? new Date(),
       toAccountId: primaryAccount?.id,
