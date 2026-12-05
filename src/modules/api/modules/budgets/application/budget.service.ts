@@ -127,9 +127,40 @@ export class BudgetService {
         month,
         year,
       );
+    } else {
+      await this.seedPlannedIncomesFromSources(createdBudget, input.userId, month, year);
     }
 
     return createdBudget;
+  }
+
+  /**
+   * Un presupuesto vacío nace con los ingresos esperados de las fuentes activas que el usuario
+   * definió en el onboarding. Si no hay fuentes queda sin ingresos; un fallo no impide crearlo.
+   */
+  private async seedPlannedIncomesFromSources(
+    budget: Budget,
+    userId: string,
+    month: string,
+    year: number,
+  ): Promise<void> {
+    const monthIndex = this.monthNames.findIndex(
+      (name) => name.toLowerCase() === month.toLowerCase(),
+    );
+    try {
+      await this.plannedIncomeRepository.generateFromActiveSources(
+        budget.id as string,
+        userId,
+        year,
+        monthIndex,
+        budget.currency,
+      );
+    } catch (err) {
+      this.logger.error(
+        this.context,
+        `No se pudieron generar los ingresos esperados del presupuesto ${budget.id}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async getCurrentBudgetByFinancesId(

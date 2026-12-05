@@ -23,7 +23,11 @@ const mockBudgetRepo = {
   active: jest.fn(),
 };
 const mockFinancesRepo = { findByUserId: jest.fn() };
-const mockPlannedIncomeRepo = { findByBudgetId: jest.fn(), save: jest.fn() };
+const mockPlannedIncomeRepo = {
+  findByBudgetId: jest.fn(),
+  save: jest.fn(),
+  generateFromActiveSources: jest.fn(),
+};
 const mockAllocationRepo = { find: jest.fn(), findByBudgetId: jest.fn(), save: jest.fn() };
 const mockPlannedExpenseRepo = { findByBudget: jest.fn(), save: jest.fn() };
 const mockGoalsRepo = { find: jest.fn(), findById: jest.fn(), update: jest.fn() };
@@ -333,6 +337,39 @@ describe('BudgetService', () => {
         expect.objectContaining({ currency: 'USD' }),
       );
       expect(result.month).toBe('Junio');
+    });
+
+    it('un presupuesto vacío genera sus ingresos esperados desde las fuentes del usuario', async () => {
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'b-new', currency: 'USD' }));
+
+      await service.createMonthlyBudget({ userId: 'u-1', month: '6', year: '2024', mode: 'empty' });
+
+      // Junio es el mes 5 en base 0
+      expect(mockPlannedIncomeRepo.generateFromActiveSources).toHaveBeenCalledWith(
+        'b-new',
+        'u-1',
+        2024,
+        5,
+        'USD',
+      );
+    });
+
+    it('si no se pueden generar los ingresos el presupuesto se crea igual', async () => {
+      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finances-1', currency: 'USD' });
+      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
+      mockBudgetRepo.save.mockResolvedValue(makeBudget({ id: 'b-new' }));
+      mockPlannedIncomeRepo.generateFromActiveSources.mockRejectedValueOnce(new Error('boom'));
+
+      const result = await service.createMonthlyBudget({
+        userId: 'u-1',
+        month: '6',
+        year: '2024',
+        mode: 'empty',
+      });
+
+      expect(result.id).toBe('b-new');
     });
 
     describe('estrategia y límites al crear vacío', () => {
