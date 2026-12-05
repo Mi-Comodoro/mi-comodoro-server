@@ -125,6 +125,20 @@ export class BudgetRepositoryImpl implements BudgetRepository {
             SELECT COALESCE(SUM(transaction.amount), 0)
             FROM transactions transaction
             WHERE transaction.budget_id = budget.id
+              AND transaction.type = $1
+              AND transaction.planned_income_id IS NOT NULL
+          ) AS "receivedFromPlannedIncome",
+          (
+            SELECT COALESCE(SUM(transaction.amount), 0)
+            FROM transactions transaction
+            WHERE transaction.budget_id = budget.id
+              AND transaction.type = $1
+              AND transaction.planned_income_id IS NULL
+          ) AS "additionalIncome",
+          (
+            SELECT COALESCE(SUM(transaction.amount), 0)
+            FROM transactions transaction
+            WHERE transaction.budget_id = budget.id
               AND transaction.type = $2
           ) AS "totalExpenses",
           (
@@ -161,6 +175,8 @@ export class BudgetRepositoryImpl implements BudgetRepository {
       status: string;
       expectedIncome: string;
       receivedIncome: string;
+      receivedFromPlannedIncome: string;
+      additionalIncome: string;
       totalExpenses: string;
       totalSavings: string;
     }>;
@@ -171,6 +187,8 @@ export class BudgetRepositoryImpl implements BudgetRepository {
       status: row.status,
       expectedIncome: Number(row.expectedIncome ?? 0),
       receivedIncome: Number(row.receivedIncome ?? 0),
+      receivedFromPlannedIncome: Number(row.receivedFromPlannedIncome ?? 0),
+      additionalIncome: Number(row.additionalIncome ?? 0),
       totalExpenses: Number(row.totalExpenses ?? 0),
       totalSavings: Number(row.totalSavings ?? 0),
     }));

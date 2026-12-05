@@ -129,6 +129,12 @@ export class BudgetHistoricalSummaryItemDto {
   @ApiResponseProperty({ type: 'number', example: 4200000 })
   receivedIncome: number;
 
+  @ApiResponseProperty({ type: 'number', example: 4000000 })
+  receivedFromPlannedIncome: number;
+
+  @ApiResponseProperty({ type: 'number', example: 200000 })
+  additionalIncome: number;
+
   @ApiResponseProperty({ type: 'number', example: 2100000 })
   totalExpenses: number;
 
