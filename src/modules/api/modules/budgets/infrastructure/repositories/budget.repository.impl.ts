@@ -150,6 +150,7 @@ export class BudgetRepositoryImpl implements BudgetRepository {
         FROM budgets budget
         WHERE budget.finances_id = $4::uuid
           AND budget.year = $5
+          AND budget.nulled_at IS NULL
         ORDER BY
           budget.year ASC,
           CASE LOWER(budget.month)
@@ -245,6 +246,7 @@ export class BudgetRepositoryImpl implements BudgetRepository {
       `
       SELECT * FROM budgets
       WHERE status = 'ACTIVE'
+        AND nulled_at IS NULL
         AND (
           year < $1
           OR (
