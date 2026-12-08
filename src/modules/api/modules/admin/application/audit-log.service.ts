@@ -1,11 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, LessThan, Not, Repository } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
+import { UserEntity } from '@/modules/api/modules/users/infrastructure/database/user.entity';
 
 import { AuditLogEntity } from '../infrastructure/database/entities/audit-log.entity';
 import { AuditLogQueryDto, CreateAuditLogDto } from '../infrastructure/dto/audit-log.dto';
+
+export const AUDIT_ANONYMIZE_AFTER_MONTHS = 12;
+// Claves de before/after con correo o texto libre; el resto son roles, estados, fechas e ids.
+export const AUDIT_PERSONAL_KEYS = "'{email,title,value}'::text[]";
 
 @Injectable()
 export class AuditLogService {
@@ -62,6 +67,41 @@ export class AuditLogService {
       .take(limit)
       .getManyAndCount();
 
-    return { data, total, page, limit };
+    return { data: await this.withVisibleNames(data), total, page, limit };
+  }
+
+  /** Pasado el plazo solo queda el id del administrador: sin correo ni IP. */
+  async anonymizeExpired(now = new Date()): Promise<number> {
+    const before = new Date(now);
+    before.setMonth(before.getMonth() - AUDIT_ANONYMIZE_AFTER_MONTHS);
+    const { affected } = await this.repo.update(
+      { createdAt: LessThan(before), adminHandle: Not('') },
+      { adminHandle: '', ip: null },
+    );
+    await this.repo.query(
+      `UPDATE audit_logs
+          SET before = before - ${AUDIT_PERSONAL_KEYS}, after = after - ${AUDIT_PERSONAL_KEYS}
+        WHERE created_at < $1`,
+      [before],
+    );
+    return affected ?? 0;
+  }
+
+  // El nombre de una fila anonimizada se resuelve al consultar y no se vuelve a guardar.
+  private async withVisibleNames(rows: AuditLogEntity[]): Promise<AuditLogEntity[]> {
+    const ids = [...new Set(rows.filter((r) => r.adminHandle === '').map((r) => r.adminId))];
+    if (!ids.length) return rows;
+
+    const users = await this.repo.manager.find(UserEntity, {
+      select: { id: true, email: true },
+      where: { id: In(ids) },
+    });
+    const emails = new Map(users.map((u) => [u.id, u.email]));
+
+    return rows.map((r) =>
+      r.adminHandle === ''
+        ? { ...r, adminHandle: emails.get(r.adminId) ?? `Administrador eliminado (${r.adminId})` }
+        : r,
+    );
   }
 }
