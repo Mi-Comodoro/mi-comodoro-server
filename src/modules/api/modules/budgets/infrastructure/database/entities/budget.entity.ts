@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   JoinColumn,
   ManyToOne,
@@ -88,7 +89,8 @@ export class BudgetEntity implements Budget {
   @Column({ name: 'closed_at', type: 'timestamp', nullable: true, default: null })
   closedAt: Date | null;
 
-  @Column({ name: 'nulled_at', type: 'timestamptz', nullable: true, default: null })
+  // DeleteDateColumn: las consultas de TypeORM omiten los eliminados; el SQL a mano debe filtrarlos
+  @DeleteDateColumn({ name: 'nulled_at', type: 'timestamptz', nullable: true })
   nulledAt?: Date | null;
 
   @Column({ type: 'jsonb', nullable: true, default: [] })

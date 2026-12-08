@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { getMetadataArgsStorage } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -54,6 +55,24 @@ describe('BudgetRepositoryImpl', () => {
 
     repository = module.get<BudgetRepositoryImpl>(BudgetRepositoryImpl);
     jest.clearAllMocks();
+  });
+
+  describe('presupuestos eliminados', () => {
+    it('nulled_at es la columna de borrado: TypeORM los omite al consultar', () => {
+      const column = getMetadataArgsStorage().columns.find(
+        (c) => c.target === BudgetEntity && c.propertyName === 'nulledAt',
+      );
+      expect(column?.mode).toBe('deleteDate');
+    });
+
+    it('el SQL a mano también los filtra', async () => {
+      mockRepo.query.mockResolvedValue([]);
+
+      await repository.findHistoricalSummaryByFinancesId('finance-1', 2026);
+      await repository.findActiveExpired(2026, 12);
+
+      for (const [sql] of mockRepo.query.mock.calls) expect(sql).toContain('nulled_at IS NULL');
+    });
   });
 
   describe('save', () => {
