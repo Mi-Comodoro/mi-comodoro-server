@@ -184,6 +184,34 @@ describe('BudgetService', () => {
     });
   });
 
+  // ─── close ─────────────────────────────────────────────────────────────────
+  describe('close', () => {
+    it('al llevar el saldo usa la propiedad carryForwardAmount (la columna daba 500)', async () => {
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn(),
+      };
+      mockDataSource.createQueryRunner.mockReturnValue({
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: { createQueryBuilder: () => qb },
+      });
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget());
+      mockDataSource.query
+        .mockResolvedValueOnce([{ type: 'income', total: '1700000' }])
+        .mockResolvedValueOnce([{ total: '0' }]);
+
+      await service.close('budget-1', { surplusAction: 'carry_forward' });
+
+      expect(qb.set).toHaveBeenCalledWith({ status: 'CLOSED', carryForwardAmount: 1_700_000 });
+    });
+  });
+
   // ─── resolveMonth ──────────────────────────────────────────────────────────
   describe('resolveMonth', () => {
     it('returns the current month name when month is undefined', () => {
