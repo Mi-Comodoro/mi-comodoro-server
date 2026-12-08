@@ -4,7 +4,7 @@
 ## Cómo se probó
 <!-- Lint, tipos, build, pruebas, y qué NO se probó (por ejemplo, en navegador). -->
 
-## Qué debe reprobar Quique
+## Qué se debe reprobar
 <!-- Casos concretos y resultado esperado. -->
 
 ## Riesgos y cómo revertir
