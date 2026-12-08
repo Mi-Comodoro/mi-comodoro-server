@@ -15,6 +15,7 @@ import { AdminExportService } from './application/admin-export.service';
 import { AdminMetricsService } from './application/admin-metrics.service';
 import { AdminUsersService } from './application/admin-users.service';
 import { AuditLogService } from './application/audit-log.service';
+import { AuditLogRetentionCron } from './application/audit-log-retention.cron';
 import { AdminAnnouncementsController } from './infrastructure/controller/admin-announcements.controller';
 import { AdminConfigController } from './infrastructure/controller/admin-config.controller';
 import { AdminExportController } from './infrastructure/controller/admin-export.controller';
@@ -44,6 +45,7 @@ import { AdminAuditInterceptor } from './infrastructure/interceptors/admin-audit
     AdminExportService,
     AdminAnnouncementsService,
     AuditLogService,
+    AuditLogRetentionCron,
     LoggerProviderService,
     { provide: APP_INTERCEPTOR, useClass: AdminAuditInterceptor },
   ],
