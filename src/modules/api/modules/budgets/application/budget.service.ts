@@ -18,6 +18,11 @@ import { CategoryEntity } from '@/modules/api/modules/categories/infrastructure/
 import { GoalsRepository } from '@/modules/api/modules/savings/domain/repositories/goals.repository';
 import { PlannedSavingStatus } from '@/modules/api/modules/savings/domain/savings-planned';
 import { PlannedSavingEntity } from '@/modules/api/modules/savings/infrastructure/database/entities/saving-planned.entity';
+import {
+  BudgetCarry,
+  getBudgetCarry,
+} from '@/modules/api/modules/transactions/infrastructure/budget-carry';
+import { lockBudgetRow } from '@/modules/api/modules/transactions/infrastructure/budget-lock';
 import { TransactionEntity } from '@/modules/api/modules/transactions/infrastructure/database/entities/transaction.entity';
 import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
@@ -513,22 +518,25 @@ export class BudgetService {
       await this.assertBudgetOwner(dto.targetBudgetId, userId);
     }
 
-    const surplus = await this.calculateSurplus(budgetId);
-    if (dto.amount > surplus) {
-      throw new BadRequestException(`El monto supera el saldo libre (${surplus})`);
-    }
-
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      // Con la fila bloqueada, una segunda transferencia ve el saldo ya entregado
+      await lockBudgetRow(queryRunner.manager, budgetId);
+      const surplus = await this.calculateSurplus(budgetId, queryRunner.manager);
+      if (dto.amount > surplus) {
+        throw new BadRequestException(`El monto supera el saldo libre (${surplus})`);
+      }
+
+      // Se anota en el origen; el siguiente presupuesto lo suma al consultar
       if (dto.targetBudgetId) {
         await queryRunner.manager
           .createQueryBuilder()
           .update('budgets')
           .set({ carryForwardAmount: () => `COALESCE(carry_forward_amount, 0) + ${dto.amount}` })
-          .where('id = :id', { id: dto.targetBudgetId })
+          .where('id = :id', { id: budgetId })
           .execute();
       }
 
@@ -553,6 +561,11 @@ export class BudgetService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  async getCarry(budgetId: string, userId: string): Promise<BudgetCarry> {
+    await this.assertBudgetOwner(budgetId, userId);
+    return getBudgetCarry(this.dataSource, budgetId);
   }
 
   async setDefaultBudget(budgetId: string, userId: string): Promise<Budget> {
@@ -598,8 +611,11 @@ export class BudgetService {
     }
   }
 
-  private async calculateSurplus(budgetId: string): Promise<number> {
-    const rows = await this.dataSource.query<{ type: string; total: string }[]>(
+  private async calculateSurplus(
+    budgetId: string,
+    db: Pick<EntityManager, 'query'> = this.dataSource,
+  ): Promise<number> {
+    const rows = await db.query<{ type: string; total: string }[]>(
       `SELECT type, COALESCE(SUM(amount), 0) AS total
        FROM transactions
        WHERE budget_id = $1 AND nulled_at IS NULL AND carried_from_budget_id IS NULL
@@ -608,7 +624,7 @@ export class BudgetService {
     );
 
     // El ahorro separado y sin aportar no es excedente: sigue pendiente de aportar a su meta
-    const [reservedRow] = await this.dataSource.query<{ total: string }[]>(
+    const [reservedRow] = await db.query<{ total: string }[]>(
       `SELECT COALESCE(SUM(amount), 0) AS total
        FROM planned_savings
        WHERE budget_id = $1 AND status = 'pending'`,
@@ -617,7 +633,10 @@ export class BudgetService {
 
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
 
-    return sum('income') - sum('savings') - Number(reservedRow?.total ?? 0) - sum('expense');
+    const { carriedIn, carriedOut } = await getBudgetCarry(db, budgetId);
+    const reserved = Number(reservedRow?.total ?? 0);
+
+    return sum('income') + carriedIn - carriedOut - sum('savings') - reserved - sum('expense');
   }
 
   private async transferSurplusToGoal(

@@ -18,6 +18,7 @@ import {
   TransactionRepository,
 } from '../../domain/repositories/transaction.repository';
 import { Transaction, TransactionFilters, TransactionPagination } from '../../domain/transaction';
+import { getBudgetCarry } from '../budget-carry';
 import { TransactionEntity } from '../database/entities/transaction.entity';
 import { TransactionMapper } from '../mapper/transaction.mapper';
 
@@ -132,8 +133,11 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       [budgetId],
     );
 
+    const carry = await getBudgetCarry(repository.manager, budgetId);
+
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
     return {
+      ...carry,
       income: sum('income'),
       expense: sum('expense'),
       savings: sum('savings'),

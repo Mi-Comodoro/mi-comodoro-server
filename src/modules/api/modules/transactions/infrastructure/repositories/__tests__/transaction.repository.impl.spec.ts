@@ -206,7 +206,14 @@ describe('TransactionRepositoryImpl', () => {
       const totals = await repository.getBudgetTotals('budget-1');
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('t.carried_from_budget_id IS NULL');
-      expect(totals).toEqual({ income: 5000000, expense: 0, savings: 600000, reserved: 0 });
+      expect(totals).toEqual({
+        carriedIn: 0,
+        carriedOut: 0,
+        income: 5000000,
+        expense: 0,
+        savings: 600000,
+        reserved: 0,
+      });
     });
   });
 });

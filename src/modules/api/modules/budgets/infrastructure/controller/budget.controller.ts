@@ -271,6 +271,20 @@ export class BudgetController {
     return this.budgetService.findClosed(user.userId);
   }
 
+  @Get('/:budgetId/carry')
+  @ApiBearerAuth('bearerAuth')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiOperation({ summary: 'Saldo traído del presupuesto anterior y entregado al siguiente' })
+  @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiOkResponse({ description: '{ carriedIn, carriedOut }' })
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Budget not found')
+  async getCarry(
+    @CurrentUser() user: JwtPayload,
+    @Param('budgetId', ParseUUIDPipe) budgetId: string,
+  ) {
+    return this.budgetService.getCarry(budgetId, user.userId);
+  }
+
   @Get('/:budgetId')
   @ApiBearerAuth('bearerAuth')
   @UseGuards(AuthGuard('jwt'))
