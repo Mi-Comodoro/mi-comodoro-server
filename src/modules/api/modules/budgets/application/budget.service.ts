@@ -350,7 +350,8 @@ export class BudgetService {
 
       const updates: Record<string, unknown> = { status: 'CLOSED' };
       if (dto.surplusAction === 'carry_forward') {
-        updates['carry_forward_amount'] = surplus;
+        // Nombre de la propiedad, no de la columna: con el de la columna TypeORM responde 500
+        updates['carryForwardAmount'] = surplus;
       }
 
       await queryRunner.manager
