@@ -16,6 +16,7 @@ const mockQb = {
 
 const mockRepo = {
   update: jest.fn(),
+  query: jest.fn(),
   manager: { find: jest.fn() },
   create: jest.fn(),
   save: jest.fn(),
@@ -162,6 +163,9 @@ describe('AuditLogService', () => {
       const [where, changes] = mockRepo.update.mock.calls[0];
       expect(where.createdAt.value).toEqual(new Date('2025-12-08T00:00:00Z'));
       expect(changes).toEqual({ adminHandle: '', ip: null });
+      const [sql, params] = mockRepo.query.mock.calls[0];
+      expect(sql).toContain("before - '{email,title,value}'::text[]");
+      expect(params).toEqual([new Date('2025-12-08T00:00:00Z')]);
     });
 
     it('resuelve el nombre al consultar y marca al administrador que ya no existe', async () => {

@@ -206,6 +206,17 @@ describe('AccountDeletionService', () => {
       expect(all[all.length - 1]).toBe('DELETE FROM users WHERE id = $1');
     });
 
+    it('quita correo, IP y texto libre de la auditoría ligada a la cuenta', async () => {
+      await service.purgeUser('user-1');
+
+      const audit = mockManager.query.mock.calls.find((c) =>
+        sqlOf(c).startsWith('UPDATE audit_logs'),
+      );
+      expect(sqlOf(audit!)).toContain('WHERE admin_id = $1 OR target_id = $1');
+      expect(sqlOf(audit!)).toContain("after - '{email,title,value}'::text[]");
+      expect(audit![1]).toEqual(['user-1']);
+    });
+
     it('borra movimientos y ahorros planificados ANTES que la cuenta (llaves sin cascada)', async () => {
       await service.purgeUser('user-1');
 

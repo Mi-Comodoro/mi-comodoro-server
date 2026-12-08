@@ -5,6 +5,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
+import { AUDIT_PERSONAL_KEYS } from '@/modules/api/modules/admin/application/audit-log.service';
 
 import {
   DELETED_USER_ID,
@@ -275,6 +276,16 @@ export class AccountDeletionService {
           WHERE budget_id IN (SELECT id FROM budgets WHERE owner_id = $1)
              OR saving_goal_id IN (SELECT id FROM saving_goals WHERE user_id = $1)
              OR account_id IN (SELECT id FROM accounts WHERE user_id = $1)`,
+      );
+
+      // Auditoría: la fila se conserva con sus ids; correo, IP y texto libre se borran
+      await q(
+        `UPDATE audit_logs
+            SET admin_handle = CASE WHEN admin_id = $1 THEN '' ELSE admin_handle END,
+                ip = CASE WHEN admin_id = $1 THEN NULL ELSE ip END,
+                before = before - ${AUDIT_PERSONAL_KEYS},
+                after = after - ${AUDIT_PERSONAL_KEYS}
+          WHERE admin_id = $1 OR target_id = $1`,
       );
 
       // 5. La cuenta: el resto cae en cascada

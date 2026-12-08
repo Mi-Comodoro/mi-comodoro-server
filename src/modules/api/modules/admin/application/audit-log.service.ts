@@ -9,6 +9,8 @@ import { AuditLogEntity } from '../infrastructure/database/entities/audit-log.en
 import { AuditLogQueryDto, CreateAuditLogDto } from '../infrastructure/dto/audit-log.dto';
 
 export const AUDIT_ANONYMIZE_AFTER_MONTHS = 12;
+// Claves de before/after con correo o texto libre; el resto son roles, estados, fechas e ids.
+export const AUDIT_PERSONAL_KEYS = "'{email,title,value}'::text[]";
 
 @Injectable()
 export class AuditLogService {
@@ -75,6 +77,12 @@ export class AuditLogService {
     const { affected } = await this.repo.update(
       { createdAt: LessThan(before), adminHandle: Not('') },
       { adminHandle: '', ip: null },
+    );
+    await this.repo.query(
+      `UPDATE audit_logs
+          SET before = before - ${AUDIT_PERSONAL_KEYS}, after = after - ${AUDIT_PERSONAL_KEYS}
+        WHERE created_at < $1`,
+      [before],
     );
     return affected ?? 0;
   }
