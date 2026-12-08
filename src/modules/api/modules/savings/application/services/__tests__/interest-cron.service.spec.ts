@@ -3,19 +3,17 @@ import { DataSource } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
-import { PlannedSavingStatus } from '../../../domain/savings-planned';
+import { GoalInterestService } from '../goal-interest.service';
 import { InterestCronService } from '../interest-cron.service';
 
 const mockGoalsRepo = { findActiveWithInterest: jest.fn() };
-const mockPlannedSavingRepo = { findByGoalId: jest.fn() };
 const mockBudgetRepo = { findByFinancesIdAndMonth: jest.fn() };
 const mockFinancesRepo = { findByUserId: jest.fn() };
 const mockCategoryRepo = { findByType: jest.fn() };
-const mockTxManager = { save: jest.fn(), update: jest.fn() };
+const mockGoalInterest = { accrue: jest.fn() };
+const mockTxManager = {};
 const mockDataSource = {
-  transaction: jest
-    .fn()
-    .mockImplementation((cb: (m: typeof mockTxManager) => Promise<void>) => cb(mockTxManager)),
+  transaction: jest.fn(),
 };
 const mockLogger = {
   log: jest.fn(),
@@ -25,15 +23,22 @@ const mockLogger = {
   debug: jest.fn(),
 };
 
+const daysAgo = (days: number): Date => {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - days);
+  return date;
+};
+
 const makeGoal = (overrides = {}) => ({
   id: 'goal-1',
   userId: 'user-1',
   name: 'Fondo de emergencia',
   status: 'IN_PROGRESS',
-  lastInterestDate: null,
+  lastInterestDate: daysAgo(40),
   createdAt: new Date('2024-01-01'),
   accountId: 'account-1',
-  account: { interestRate: 5 }, // 5% annual
+  account: { interestRate: 12, compoundingFrequency: 'monthly' },
   ...overrides,
 });
 
@@ -45,10 +50,10 @@ describe('InterestCronService', () => {
       providers: [
         InterestCronService,
         { provide: 'GoalsRepository', useValue: mockGoalsRepo },
-        { provide: 'PlannedSavingRepository', useValue: mockPlannedSavingRepo },
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'FinancesRepository', useValue: mockFinancesRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
+        { provide: GoalInterestService, useValue: mockGoalInterest },
         { provide: DataSource, useValue: mockDataSource },
         { provide: LoggerProviderService, useValue: mockLogger },
       ],
@@ -56,130 +61,126 @@ describe('InterestCronService', () => {
 
     service = module.get<InterestCronService>(InterestCronService);
     jest.clearAllMocks();
-    mockDataSource.transaction.mockImplementation(
-      (cb: (m: typeof mockTxManager) => Promise<void>) => cb(mockTxManager),
+    mockDataSource.transaction.mockImplementation((cb: (m: typeof mockTxManager) => unknown) =>
+      cb(mockTxManager),
     );
+    mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finance-1' });
+    mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({ id: 'budget-1' });
+    mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-1' });
+    mockGoalInterest.accrue.mockResolvedValue({ id: 'tx-1' });
   });
 
   describe('registerDailyInterest', () => {
-    it('does nothing when there are no active goals', async () => {
+    it('no hace nada cuando no hay metas activas', async () => {
       mockGoalsRepo.findActiveWithInterest.mockResolvedValue([]);
       await service.registerDailyInterest();
-      expect(mockTxManager.save).not.toHaveBeenCalled();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
     });
 
-    it('skips goal when lastInterestDate is today', async () => {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+    it('una cuenta con 0 % nunca genera movimiento', async () => {
       mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ lastInterestDate: today }),
-      ]);
-      await service.registerDailyInterest();
-      expect(mockPlannedSavingRepo.findByGoalId).not.toHaveBeenCalled();
-    });
-
-    it('skips goal when annualRate is 0', async () => {
-      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ account: { interestRate: 0 } }),
-      ]);
-      await service.registerDailyInterest();
-      expect(mockPlannedSavingRepo.findByGoalId).not.toHaveBeenCalled();
-    });
-
-    it('skips goal when accumulatedAmount is 0', async () => {
-      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([makeGoal()]);
-      mockPlannedSavingRepo.findByGoalId.mockResolvedValue([
-        { status: PlannedSavingStatus.PENDING, amount: 500000 },
+        makeGoal({ account: { interestRate: 0, compoundingFrequency: 'daily' } }),
       ]);
       await service.registerDailyInterest();
       expect(mockFinancesRepo.findByUserId).not.toHaveBeenCalled();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
     });
 
-    it('skips when finances not found', async () => {
-      const pastDate = new Date('2024-01-01');
+    it('una cuenta mensual no abona antes de completar el mes', async () => {
       mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ lastInterestDate: pastDate }),
+        makeGoal({ lastInterestDate: daysAgo(10) }),
       ]);
-      mockPlannedSavingRepo.findByGoalId.mockResolvedValue([
-        { status: PlannedSavingStatus.COMPLETED, amount: 1000000 },
+      await service.registerDailyInterest();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
+    });
+
+    it('una cuenta diaria no abona dos veces el mismo día', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
+        makeGoal({
+          lastInterestDate: daysAgo(0),
+          account: { interestRate: 10, compoundingFrequency: 'daily' },
+        }),
       ]);
+      await service.registerDailyInterest();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
+    });
+
+    it('una cuenta diaria abona al día siguiente con su frecuencia y su tasa', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
+        makeGoal({
+          lastInterestDate: daysAgo(1),
+          account: { interestRate: 10, compoundingFrequency: 'daily' },
+        }),
+      ]);
+      await service.registerDailyInterest();
+      expect(mockGoalInterest.accrue).toHaveBeenCalledTimes(1);
+      expect(mockGoalInterest.accrue).toHaveBeenCalledWith(
+        mockTxManager,
+        expect.objectContaining({
+          goalId: 'goal-1',
+          annualRatePct: 10,
+          frequency: 'daily',
+          budgetId: 'budget-1',
+          categoryId: 'cat-1',
+        }),
+      );
+    });
+
+    it('una cuenta mensual abona al completar el mes', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([makeGoal()]);
+      await service.registerDailyInterest();
+      expect(mockGoalInterest.accrue).toHaveBeenCalledWith(
+        mockTxManager,
+        expect.objectContaining({ annualRatePct: 12, frequency: 'monthly' }),
+      );
+    });
+
+    it('sin frecuencia en la cuenta usa la mensual', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
+        makeGoal({ account: { interestRate: 12 } }),
+      ]);
+      await service.registerDailyInterest();
+      expect(mockGoalInterest.accrue).toHaveBeenCalledWith(
+        mockTxManager,
+        expect.objectContaining({ frequency: 'monthly' }),
+      );
+    });
+
+    it('omite la meta si no hay finanzas del usuario', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([makeGoal()]);
       mockFinancesRepo.findByUserId.mockResolvedValue(null);
-
       await service.registerDailyInterest();
-
       expect(mockBudgetRepo.findByFinancesIdAndMonth).not.toHaveBeenCalled();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
     });
 
-    it('skips when budget not found for current month', async () => {
-      const pastDate = new Date('2024-01-01');
-      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ lastInterestDate: pastDate }),
-      ]);
-      mockPlannedSavingRepo.findByGoalId.mockResolvedValue([
-        { status: PlannedSavingStatus.COMPLETED, amount: 1000000 },
-      ]);
-      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finance-1' });
+    it('si falta el presupuesto del mes difiere el período a la siguiente corrida', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([makeGoal()]);
       mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue(null);
-
       await service.registerDailyInterest();
-
       expect(mockCategoryRepo.findByType).not.toHaveBeenCalled();
+      expect(mockGoalInterest.accrue).not.toHaveBeenCalled();
     });
 
-    it('skips when savings category not found', async () => {
-      const pastDate = new Date('2024-01-01');
-      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ lastInterestDate: pastDate }),
-      ]);
-      mockPlannedSavingRepo.findByGoalId.mockResolvedValue([
-        { status: PlannedSavingStatus.COMPLETED, amount: 1000000 },
-      ]);
-      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finance-1' });
-      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({ id: 'budget-1' });
+    it('omite la meta si no existe la categoría de ahorro', async () => {
+      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([makeGoal()]);
       mockCategoryRepo.findByType.mockResolvedValue(null);
-
       await service.registerDailyInterest();
-
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
 
-    it('registers interest transaction on happy path', async () => {
-      const pastDate = new Date('2024-01-01');
+    it('un error en una meta no frena a las demás', async () => {
       mockGoalsRepo.findActiveWithInterest.mockResolvedValue([
-        makeGoal({ lastInterestDate: pastDate }),
+        makeGoal({ id: 'fail-goal' }),
+        makeGoal({ id: 'ok-goal' }),
       ]);
-      mockPlannedSavingRepo.findByGoalId.mockResolvedValue([
-        { status: PlannedSavingStatus.COMPLETED, amount: 1000000 },
-      ]);
-      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finance-1' });
-      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({ id: 'budget-1' });
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-1' });
-      mockTxManager.save.mockResolvedValue({});
-      mockTxManager.update.mockResolvedValue({});
-
-      await service.registerDailyInterest();
-
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
-      expect(mockTxManager.save).toHaveBeenCalledTimes(1);
-      expect(mockTxManager.update).toHaveBeenCalledTimes(1);
-    });
-
-    it('swallows errors from a failing goal and continues', async () => {
-      const pastDate = new Date('2024-01-01');
-      const failGoal = makeGoal({ id: 'fail-goal', lastInterestDate: pastDate });
-      const okGoal = makeGoal({ id: 'ok-goal', lastInterestDate: pastDate });
-      mockGoalsRepo.findActiveWithInterest.mockResolvedValue([failGoal, okGoal]);
-      mockPlannedSavingRepo.findByGoalId
+      mockGoalInterest.accrue
         .mockRejectedValueOnce(new Error('DB error'))
-        .mockResolvedValueOnce([{ status: PlannedSavingStatus.COMPLETED, amount: 1000000 }]);
-      mockFinancesRepo.findByUserId.mockResolvedValue({ id: 'finance-1' });
-      mockBudgetRepo.findByFinancesIdAndMonth.mockResolvedValue({ id: 'budget-1' });
-      mockCategoryRepo.findByType.mockResolvedValue({ id: 'cat-1' });
-      mockTxManager.save.mockResolvedValue({});
-      mockTxManager.update.mockResolvedValue({});
+        .mockResolvedValueOnce({ id: 'tx-2' });
 
       await expect(service.registerDailyInterest()).resolves.not.toThrow();
       expect(mockLogger.error).toHaveBeenCalledTimes(1);
+      expect(mockGoalInterest.accrue).toHaveBeenCalledTimes(2);
     });
   });
 });

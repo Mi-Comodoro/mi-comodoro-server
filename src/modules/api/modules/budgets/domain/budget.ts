@@ -26,6 +26,8 @@ export interface Budget {
   readonly currency?: string;
   readonly carryForwardAmount?: number;
   readonly isDefault?: boolean;
+  /** Desde cuándo está pausado el ahorro (plan de recuperación); nulo si no lo está */
+  readonly savingsPausedAt?: Date | null;
   readonly closedAt?: Date | null;
   readonly nulledAt?: Date | null;
   readonly createdAt?: Date;

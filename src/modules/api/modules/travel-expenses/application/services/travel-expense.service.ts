@@ -9,6 +9,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { DataSource } from 'typeorm';
 
+import { parseDateOnly } from '@/common/helpers/date.helpers';
+import { findUserMoneyStrategy } from '@/common/money/user-money.strategy';
 import { LoggerProviderService } from '@/core/providers';
 
 import { GroupMemberEntity } from '../../../groups/infrastructure/database/entities/group-member.entity';
@@ -54,6 +56,14 @@ export class TravelExpenseService {
       const missingAmount = dto.assignments?.some((a) => a.assignedAmount === undefined);
       if (missingAmount)
         throw new BadRequestException('Cada asignación CUSTOM debe tener assignedAmount');
+      // En centavos: sumar decimales en binario daría falsos descuadres
+      const toCents = (value: number) => Math.round(Number(value) * 100);
+      const assigned = dto.assignments!.reduce((s, a) => s + toCents(a.assignedAmount!), 0);
+      if (assigned !== toCents(dto.amount)) {
+        throw new BadRequestException(
+          `Las partes deben sumar el total del gasto (suman ${assigned / 100} de ${dto.amount})`,
+        );
+      }
     }
     if (dto.splitType === 'PERCENTAGE') {
       const missingPct = dto.assignments?.some((a) => a.percentage === undefined);
@@ -64,6 +74,12 @@ export class TravelExpenseService {
         throw new BadRequestException(`Los porcentajes deben sumar 100 (suma actual: ${total})`);
       }
     }
+    if (dto.splitType !== 'EQUAL') {
+      await this.assertAllAreMembers(
+        dto.groupId,
+        dto.assignments!.map((a) => a.userId),
+      );
+    }
 
     return this.dataSource.transaction(async (manager) => {
       const expenseEntity = manager.create(TravelExpenseEntity, {
@@ -71,7 +87,7 @@ export class TravelExpenseService {
         paidBy: userId,
         description: dto.description,
         amount: dto.amount,
-        expenseDate: new Date(dto.expenseDate),
+        expenseDate: parseDateOnly(dto.expenseDate),
         splitType: dto.splitType,
       });
       const savedExpense = await manager.save(expenseEntity);
@@ -83,18 +99,29 @@ export class TravelExpenseService {
           where: { groupId: dto.groupId, isActive: true, nulledAt: IsNull() },
         });
         if (!members.length) throw new BadRequestException('El grupo no tiene miembros activos');
-        const perMember = Number(dto.amount) / members.length;
-        assignments = members.map((m) => ({
+        const strategy = await findUserMoneyStrategy(this.dataSource, userId);
+        const ordered = this.payerFirst(members, userId);
+        const shares = strategy.allocate(
+          Number(dto.amount),
+          ordered.map(() => 1),
+        );
+        assignments = ordered.map((m, i) => ({
           expenseId: savedExpense.id,
           userId: m.userId ?? undefined,
-          assignedAmount: perMember,
+          assignedAmount: shares[i],
           settled: false,
         }));
       } else if (dto.splitType === 'PERCENTAGE') {
-        assignments = dto.assignments!.map((a) => ({
+        const strategy = await findUserMoneyStrategy(this.dataSource, userId);
+        const ordered = this.payerFirst(dto.assignments!, userId);
+        const shares = strategy.allocate(
+          Number(dto.amount),
+          ordered.map((a) => a.percentage!),
+        );
+        assignments = ordered.map((a, i) => ({
           expenseId: savedExpense.id,
           userId: a.userId,
-          assignedAmount: Number(((a.percentage! / 100) * Number(dto.amount)).toFixed(2)),
+          assignedAmount: shares[i],
           settled: false,
         }));
       } else {
@@ -118,6 +145,14 @@ export class TravelExpenseService {
         })),
       };
     });
+  }
+
+  /** Orden fijo del reparto: primero quien paga y luego por id, para que los centavos sobrantes no cambien de dueño */
+  private payerFirst<T extends { userId?: string | null }>(people: T[], payerId: string): T[] {
+    const rank = (person: T) => (person.userId === payerId ? 0 : 1);
+    return [...people].sort(
+      (a, b) => rank(a) - rank(b) || (a.userId ?? '').localeCompare(b.userId ?? ''),
+    );
   }
 
   async getByGroup(groupId: string, userId: string) {
@@ -155,20 +190,25 @@ export class TravelExpenseService {
     await this.expenseRepo.update(id, {
       ...(dto.description && { description: dto.description }),
       ...(dto.amount && { amount: dto.amount }),
-      ...(dto.expenseDate && { expenseDate: new Date(dto.expenseDate) }),
+      ...(dto.expenseDate && { expenseDate: parseDateOnly(dto.expenseDate) }),
     });
 
     if (dto.amount && expense.splitType === 'EQUAL') {
       const members = await this.memberRepo.find({
         where: { groupId: expense.groupId, isActive: true, nulledAt: IsNull() },
       });
-      const perMember = Number(newAmount) / members.length;
+      const strategy = await findUserMoneyStrategy(this.dataSource, expense.paidBy);
+      const ordered = this.payerFirst(members, expense.paidBy);
+      const shares = strategy.allocate(
+        Number(newAmount),
+        ordered.map(() => 1),
+      );
       await this.assignmentRepo.deleteByExpense(id);
       await this.assignmentRepo.saveMany(
-        members.map((m) => ({
+        ordered.map((m, i) => ({
           expenseId: id,
           userId: m.userId ?? undefined,
-          assignedAmount: perMember,
+          assignedAmount: shares[i],
           settled: false,
         })),
       );
@@ -199,6 +239,17 @@ export class TravelExpenseService {
 
     await this.assignmentRepo.settle(assignment.id);
     return { ...assignment, settled: true };
+  }
+
+  /** Solo se puede asignar parte de un gasto a quien pertenece al grupo */
+  private async assertAllAreMembers(groupId: string, userIds: string[]): Promise<void> {
+    const members = await this.memberRepo.find({
+      where: { groupId, isActive: true, nulledAt: IsNull() },
+    });
+    const ids = new Set(members.map((m) => m.userId));
+    if (!userIds.every((id) => ids.has(id))) {
+      throw new BadRequestException('Solo puedes asignar el gasto a miembros del grupo');
+    }
   }
 
   private async assertMembership(groupId: string, userId: string): Promise<void> {

@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { getBillingDateUTC } from '@/common/utils/timezone.utils';
 import { LoggerProviderService } from '@/core/providers';
 
+import { assertBudgetEditableForUser } from '../../../budgets/domain/budget-guards';
 import { BudgetRepository } from '../../../budgets/domain/repositories/budget.repository';
 import { PlannedExpenseStatus } from '../../../expenses/domain/expenses';
 import { PlannedExpenseEntity } from '../../../expenses/infrastructure/database/expenses-planned.entity';
@@ -94,6 +95,7 @@ export class BillsService {
     if (!budget || budget.ownerId !== userId) {
       throw new NotFoundException('Presupuesto no encontrado');
     }
+    await assertBudgetEditableForUser(this.userRepository, userId, budget);
 
     const bills = await this.billsRepository.findManyByIds(dto.billIds, userId);
     if (!bills.length) {

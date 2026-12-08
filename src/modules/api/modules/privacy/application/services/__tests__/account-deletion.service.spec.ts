@@ -80,8 +80,8 @@ describe('AccountDeletionService', () => {
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
 
-    it('programa el borrado a 90 días, cierra las sesiones y devuelve la fecha', async () => {
-      const scheduled = new Date(Date.now() + 90 * 86_400_000);
+    it('programa el borrado a 30 días, cierra las sesiones y devuelve la fecha', async () => {
+      const scheduled = new Date(Date.now() + 30 * 86_400_000);
       mockManager.query.mockResolvedValueOnce([
         [{ deletion_requested_at: new Date(), deletion_scheduled_at: scheduled }],
         1,
@@ -90,23 +90,25 @@ describe('AccountDeletionService', () => {
       const status = await service.requestDeletion('user-1', PHRASE);
 
       const [updateCall, revokeCall] = mockManager.query.mock.calls;
-      expect(updateCall[1]).toEqual(['user-1', 90]);
+      expect(updateCall[1]).toEqual(['user-1', 30]);
       expect(sqlOf(updateCall)).toContain('deletion_scheduled_at = now() + make_interval');
       expect(sqlOf(updateCall)).toContain('token_version = token_version + 1');
       expect(sqlOf(revokeCall)).toContain('UPDATE refresh_tokens SET revoked_at = now()');
-      expect(status).toMatchObject({ requested: true, daysLeft: 90 });
+      expect(status).toMatchObject({ requested: true, daysLeft: 30 });
     });
 
-    it('el plazo se puede ajustar por entorno y ignora valores inválidos', async () => {
-      process.env.ACCOUNT_DELETION_RETENTION_DAYS = '30';
+    it('el plazo se puede acortar por entorno; un valor mayor a 30 o inválido nunca lo alarga', async () => {
+      process.env.ACCOUNT_DELETION_RETENTION_DAYS = '15';
       mockManager.query.mockResolvedValue([[{ deletion_scheduled_at: new Date() }], 1]);
       await service.requestDeletion('user-1', PHRASE);
-      expect(mockManager.query.mock.calls[0][1]).toEqual(['user-1', 30]);
+      expect(mockManager.query.mock.calls[0][1]).toEqual(['user-1', 15]);
 
-      mockManager.query.mockClear();
-      process.env.ACCOUNT_DELETION_RETENTION_DAYS = '9999';
-      await service.requestDeletion('user-1', PHRASE);
-      expect(mockManager.query.mock.calls[0][1]).toEqual(['user-1', 90]);
+      for (const invalid of ['31', '90', '9999', '0', 'abc']) {
+        mockManager.query.mockClear();
+        process.env.ACCOUNT_DELETION_RETENTION_DAYS = invalid;
+        await service.requestDeletion('user-1', PHRASE);
+        expect(mockManager.query.mock.calls[0][1]).toEqual(['user-1', 30]);
+      }
     });
 
     it('si ya estaba solicitada no vuelve a tocar nada y devuelve el estado actual', async () => {
@@ -202,6 +204,17 @@ describe('AccountDeletionService', () => {
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
       const all = statements();
       expect(all[all.length - 1]).toBe('DELETE FROM users WHERE id = $1');
+    });
+
+    it('quita correo, IP y texto libre de la auditoría ligada a la cuenta', async () => {
+      await service.purgeUser('user-1');
+
+      const audit = mockManager.query.mock.calls.find((c) =>
+        sqlOf(c).startsWith('UPDATE audit_logs'),
+      );
+      expect(sqlOf(audit!)).toContain('WHERE admin_id = $1 OR target_id = $1');
+      expect(sqlOf(audit!)).toContain("after - '{email,title,value}'::text[]");
+      expect(audit![1]).toEqual(['user-1']);
     });
 
     it('borra movimientos y ahorros planificados ANTES que la cuenta (llaves sin cascada)', async () => {

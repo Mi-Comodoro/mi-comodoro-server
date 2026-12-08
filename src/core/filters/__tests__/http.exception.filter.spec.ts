@@ -7,6 +7,9 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
+
+import { AccountDisabledException } from '@/common/exceptions/account-disabled.exception';
 
 import { GlobalHttpExceptionFilter } from '../http.exception.filter';
 
@@ -37,6 +40,34 @@ describe('GlobalHttpExceptionFilter', () => {
     return mockResponse;
   };
 
+  it('responde 413 cuando el cuerpo supera el límite', () => {
+    const res = callFilter(
+      Object.assign(new Error('request entity too large'), {
+        status: 413,
+        expose: true,
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(413);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 413, error: 'PayloadTooLarge' }),
+    );
+  });
+
+  it('responde 400 cuando el JSON del cuerpo es inválido', () => {
+    const res = callFilter(
+      Object.assign(new SyntaxError('Unexpected token'), {
+        statusCode: 400,
+        expose: true,
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('sigue respondiendo 500 ante un error interno cualquiera', () => {
+    const res = callFilter(new Error('boom'));
+    expect(res.status).toHaveBeenCalledWith(500);
+  });
+
   it('handles BadRequestException with status 400', () => {
     const res = callFilter(new BadRequestException('Invalid input'));
     expect(res.status).toHaveBeenCalledWith(400);
@@ -51,6 +82,19 @@ describe('GlobalHttpExceptionFilter', () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 401, error: 'Unauthorized' }),
     );
+  });
+
+  it('responde 403 con el código estable AccountDisabled y la fecha límite', () => {
+    const scheduled = new Date('2027-01-05T12:00:00.000Z');
+    const res = callFilter(new AccountDisabledException(scheduled, 'Tu cuenta está desactivada'));
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      success: false,
+      message: 'Tu cuenta está desactivada',
+      error: 'AccountDisabled',
+      statusCode: 403,
+      deletionScheduledAt: scheduled,
+    });
   });
 
   it('handles ForbiddenException with status 403', () => {
@@ -105,6 +149,23 @@ describe('GlobalHttpExceptionFilter', () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ success: false, statusCode: 500 }),
     );
+  });
+
+  const queryError = (code: string) =>
+    new QueryFailedError('SELECT 1', [], Object.assign(new Error('valor secreto'), { code }));
+
+  it('responds 400 when the database rejects the format of a value (22P02)', () => {
+    const res = callFilter(queryError('22P02'));
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 400, error: 'BadRequest' }),
+    );
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('valor secreto');
+  });
+
+  it('keeps 500 for any other database error', () => {
+    const res = callFilter(queryError('23505'));
+    expect(res.status).toHaveBeenCalledWith(500);
   });
 
   it('extracts array messages from BadRequestException (class-validator format)', () => {

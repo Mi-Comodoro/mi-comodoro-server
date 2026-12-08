@@ -17,7 +17,13 @@ import { JwtPayload } from '@/core/config/security/jwt/jwt.payload';
 import { LoggerProviderService } from '@/core/providers';
 
 import { AdminUsersService } from '../../application/admin-users.service';
-import { AdminStatsDto, PaginationDto, UpdateUserAdminDto } from '../dto/admin.dto';
+import { AuditedByService, AuditRead } from '../decorators/audit.decorator';
+import {
+  AdminStatsDto,
+  AdminUserDetailDto,
+  PaginationDto,
+  UpdateUserAdminDto,
+} from '../dto/admin.dto';
 
 @ApiTags('admin')
 @ApiBearerAuth('bearerAuth')
@@ -52,9 +58,10 @@ export class AdminUsersController {
   }
 
   @Get(':id')
+  @AuditRead()
   @ApiOperation({ summary: 'Obtener detalle de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
-  @ApiOkResponse({ description: 'Detalle del usuario' })
+  @ApiOkResponse({ description: 'Detalle del usuario', type: AdminUserDetailDto })
   @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
   @ApiForbiddenResponse({ description: 'Requiere rol admin' })
   async findById(@Param('id') id: string) {
@@ -63,9 +70,10 @@ export class AdminUsersController {
   }
 
   @Patch(':id')
+  @AuditedByService()
   @ApiOperation({ summary: 'Editar role o isActive de un usuario' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
-  @ApiOkResponse({ description: 'Usuario actualizado' })
+  @ApiOkResponse({ description: 'Usuario actualizado', type: AdminUserDetailDto })
   @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
   @ApiForbiddenResponse({ description: 'Requiere rol admin' })
   async update(
@@ -75,10 +83,11 @@ export class AdminUsersController {
     @Ip() ip: string,
   ) {
     this.logger.info(this.context, `Admin updating user ${id}`);
-    return this.adminUsersService.update(id, dto, admin.userId, admin.email, ip);
+    return this.adminUsersService.update(id, dto, admin.userId, admin.email, ip, admin.role);
   }
 
   @Delete(':id')
+  @AuditedByService()
   @ApiOperation({ summary: 'Soft delete de un usuario (nulledAt)' })
   @ApiParam({ name: 'id', type: String, description: 'UUID del usuario' })
   @ApiOkResponse({ description: 'Usuario eliminado (soft delete)' })
@@ -86,6 +95,6 @@ export class AdminUsersController {
   @ApiForbiddenResponse({ description: 'Requiere rol admin' })
   async softDelete(@Param('id') id: string, @CurrentUser() admin: JwtPayload, @Ip() ip: string) {
     this.logger.info(this.context, `Admin soft deleting user ${id}`);
-    return this.adminUsersService.softDelete(id, admin.userId, admin.email, ip);
+    return this.adminUsersService.softDelete(id, admin.userId, admin.email, ip, admin.role);
   }
 }

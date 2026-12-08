@@ -2,6 +2,7 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 
+import { isAccountBlocked } from '@/modules/api/modules/users/domain/account-status';
 import { UserRepository } from '@/modules/api/modules/users/domain/user.repository';
 
 import { JwtPayload } from './jwt.payload';
@@ -31,6 +32,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User not found');
     }
 
+    if (isAccountBlocked(user)) {
+      throw new UnauthorizedException('User not found');
+    }
+
     const tokenVersion = payload.tokenVersion ?? 0;
     const currentVersion = user.tokenVersion ?? 0;
 
@@ -44,6 +49,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       email: payload.email,
       role: payload.role,
       tokenVersion: currentVersion,
+      // Cuenta desactivada: lo lee AccountDisabledInterceptor sin consultar de nuevo
+      deletionRequestedAt: user.deletionRequestedAt ?? null,
+      deletionScheduledAt: user.deletionScheduledAt ?? null,
+      timezone: user.timezone,
     };
   }
 }

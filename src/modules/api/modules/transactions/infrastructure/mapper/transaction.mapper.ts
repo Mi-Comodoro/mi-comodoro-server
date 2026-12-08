@@ -20,13 +20,15 @@ export class TransactionMapper {
       billId: entity.billId,
       plannedExpenseId: entity.plannedExpenseId,
       plannedIncomeId: entity.plannedIncomeId,
+      plannedSavingId: entity.plannedSavingId,
+      carriedFromBudgetId: entity.carriedFromBudgetId,
       accountId: entity.accountId,
       savingGoalId: entity.savingGoalId,
       fromAccountId: entity.fromAccountId,
       toAccountId: entity.toAccountId,
       type: entity.type,
       category: entity.category
-        ? { id: entity.category.id, name: entity.category.name }
+        ? { id: entity.category.id, name: entity.category.name, type: entity.category.type }
         : undefined,
       account: entity.account ? { id: entity.account.id, name: entity.account.name } : undefined,
       fromAccount: entity.fromAccount

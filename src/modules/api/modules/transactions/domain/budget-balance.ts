@@ -3,22 +3,56 @@ import { BadRequestException } from '@nestjs/common';
 export interface BudgetTotals {
   income: number;
   expense: number;
+  /** Aportes ya hechos (tipo `savings`); el rendimiento no cuenta */
   savings: number;
+  /** Ahorro separado al recibir y aún sin aportar (planes pendientes del presupuesto) */
+  reserved?: number;
+  /** Saldo traído del presupuesto anterior */
+  carriedIn?: number;
+  /** Saldo que este presupuesto cerrado ya entregó al siguiente */
+  carriedOut?: number;
 }
+
+/**
+ * Disponible = ingresos recibidos + saldo traído - saldo entregado - gastos pagados - ahorro separado
+ * (aportado + pendiente de aportar; el rendimiento no entra).
+ */
+export const getAvailable = (totals: BudgetTotals): number =>
+  totals.income +
+  (totals.carriedIn ?? 0) -
+  (totals.carriedOut ?? 0) -
+  totals.expense -
+  totals.savings -
+  (totals.reserved ?? 0);
 
 export const formatBalance = (value: number): string =>
   `$${value.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
  * Valida que el presupuesto tenga ingresos reales y saldo suficiente para el monto.
- * Saldo disponible = ingresos reales - gastos reales - ahorros reales.
+ * Saldo disponible = ingresos reales - gastos reales - ahorro separado (aportado + pendiente).
+ *
+ * `coveredByReserve` es la parte del monto que sale del ahorro ya separado (un aporte a su plan):
+ * ese dinero ya no está en el Disponible, así que solo el resto debe caber en él.
  */
-export const assertSufficientBalance = (totals: BudgetTotals, amount: number): void => {
-  if (totals.income <= 0) {
+export const assertSufficientBalance = (
+  totals: BudgetTotals,
+  amount: number,
+  coveredByReserve = 0,
+): void => {
+  if (totals.income <= 0 && (totals.carriedIn ?? 0) <= 0) {
     throw new BadRequestException('Aún no has registrado ingresos en este presupuesto.');
   }
-  const available = totals.income - totals.expense - totals.savings;
-  if (amount > available) {
+  const available = getAvailable(totals);
+  const needed = amount - coveredByReserve;
+  if (needed > available) {
+    const reserved = totals.reserved ?? 0;
+    // Habría alcanzado sin el ahorro separado: se dice por qué no alcanza
+    if (reserved > 0 && needed <= available + reserved) {
+      throw new BadRequestException(
+        `No alcanza tu Disponible: ${formatBalance(reserved)} están separados para tu ahorro.`,
+      );
+    }
     throw new BadRequestException(
       `Saldo insuficiente: tu saldo disponible es ${formatBalance(Math.max(available, 0))}.`,
     );

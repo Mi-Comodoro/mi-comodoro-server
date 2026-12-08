@@ -5,7 +5,6 @@ import {
   Between,
   EntityManager,
   FindOptionsWhere,
-  In,
   IsNull,
   LessThanOrEqual,
   MoreThanOrEqual,
@@ -13,11 +12,13 @@ import {
 } from 'typeorm';
 
 import { BudgetTotals } from '../../domain/budget-balance';
+import { EMERGENCY_WITHDRAWAL_SOURCE } from '../../domain/emergency-withdrawal';
 import {
   GoalSummary,
   TransactionRepository,
 } from '../../domain/repositories/transaction.repository';
 import { Transaction, TransactionFilters, TransactionPagination } from '../../domain/transaction';
+import { getBudgetCarry } from '../budget-carry';
 import { TransactionEntity } from '../database/entities/transaction.entity';
 import { TransactionMapper } from '../mapper/transaction.mapper';
 
@@ -77,7 +78,8 @@ export class TransactionRepositoryImpl implements TransactionRepository {
 
     const where: FindOptionsWhere<TransactionEntity> = { budgetId, nulledAt: IsNull() };
 
-    if (type) where.type = type === 'savings' ? In(['savings', 'interest']) : type;
+    // «savings» son solo los aportes; el rendimiento («interest») se pide con su propio tipo
+    if (type) where.type = type;
     if (categoryId) where.categoryId = categoryId;
     if (dateFrom || dateTo) {
       where.transactionDate =
@@ -91,7 +93,8 @@ export class TransactionRepositoryImpl implements TransactionRepository {
     const [entities, total] = await this.transactionRepository.findAndCount({
       where,
       relations: includeCategory ? { category: true } : {},
-      order: { transactionDate: 'DESC' },
+      // Desempate estable: sin él, las del mismo momento cambian de orden entre una carga y otra
+      order: { transactionDate: 'DESC', createdAt: 'DESC', id: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
     });
@@ -117,11 +120,29 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       .addSelect('COALESCE(SUM(t.amount), 0)', 'total')
       .where('t.budget_id = :budgetId', { budgetId })
       .andWhere('t.nulled_at IS NULL')
+      // Un aporte tardío paga ahorro separado de un mes cerrado: no baja el Disponible de este presupuesto
+      .andWhere('t.carried_from_budget_id IS NULL')
       .groupBy('t.type')
       .getRawMany<{ type: string; total: string }>();
 
+    // Ahorro separado y sin aportar: los planes pendientes del presupuesto
+    const [reservedRow] = await repository.manager.query<{ total: string }[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total
+       FROM planned_savings
+       WHERE budget_id = $1 AND status = 'pending'`,
+      [budgetId],
+    );
+
+    const carry = await getBudgetCarry(repository.manager, budgetId);
+
     const sum = (type: string) => Number(rows.find((r) => r.type === type)?.total ?? 0);
-    return { income: sum('income'), expense: sum('expense'), savings: sum('savings') };
+    return {
+      ...carry,
+      income: sum('income'),
+      expense: sum('expense'),
+      savings: sum('savings'),
+      reserved: Number(reservedRow?.total ?? 0),
+    };
   }
 
   async softDelete(id: string): Promise<boolean> {
@@ -132,7 +153,8 @@ export class TransactionRepositoryImpl implements TransactionRepository {
   async findByGoalId(goalId: string): Promise<Transaction[]> {
     const entities = await this.transactionRepository.find({
       where: { savingGoalId: goalId, nulledAt: IsNull() },
-      order: { transactionDate: 'DESC' },
+      // Desempate estable: sin él, las del mismo momento cambian de orden entre una carga y otra
+      order: { transactionDate: 'DESC', createdAt: 'DESC', id: 'DESC' },
     });
     return entities.map(TransactionMapper.toDomain);
   }
@@ -142,12 +164,17 @@ export class TransactionRepositoryImpl implements TransactionRepository {
     userId: string,
     accountId: string,
     goalName: string,
+    manager?: EntityManager,
   ): Promise<GoalSummary> {
     // Interest from completePlannedSaving was historically saved without savingGoalId.
     // Include those orphaned transactions by matching on user + account + source pattern.
     const orphanedInterestSource = `Interés: ${goalName}`;
 
-    const rows = await this.transactionRepository
+    // Con un manager la suma se lee dentro de la transacción que ya bloqueó la meta
+    const repository = manager
+      ? manager.getRepository(TransactionEntity)
+      : this.transactionRepository;
+    const rows = await repository
       .createQueryBuilder('t')
       .select('t.type', 'type')
       .addSelect('SUM(t.amount)', 'total')
@@ -174,5 +201,21 @@ export class TransactionRepositoryImpl implements TransactionRepository {
       totalSavings: map.get('savings') ?? 0,
       totalInterest: map.get('interest') ?? 0,
     };
+  }
+
+  async sumEmergencyWithdrawals(budgetId: string, manager?: EntityManager): Promise<number> {
+    const repository = manager
+      ? manager.getRepository(TransactionEntity)
+      : this.transactionRepository;
+    const row = await repository
+      .createQueryBuilder('t')
+      .select('COALESCE(SUM(-t.amount), 0)', 'total')
+      .where('t.budget_id = :budgetId', { budgetId })
+      .andWhere('t.nulled_at IS NULL')
+      .andWhere("t.type = 'savings'")
+      .andWhere('t.amount < 0')
+      .andWhere('t.source LIKE :source', { source: `${EMERGENCY_WITHDRAWAL_SOURCE}%` })
+      .getRawOne<{ total: string }>();
+    return Number(row?.total ?? 0);
   }
 }

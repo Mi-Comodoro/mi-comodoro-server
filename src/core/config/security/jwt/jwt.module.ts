@@ -7,17 +7,19 @@ import type { StringValue } from 'ms';
 import { UserEntity } from '@/modules/api/modules/users/infrastructure/database/user.entity';
 import { UserRepositoryImpl } from '@/modules/api/modules/users/infrastructure/repository/user.repository.impl';
 
+import { getJwtExpiresIn } from '../../env-defaults';
 import { JwtProvider } from './jwt.provider';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([UserEntity]),
-    JwtModule.register({
-      secret: process.env.JWT_SECRET!,
-      signOptions: {
-        expiresIn: process.env.JWT_EXPIRES_IN as StringValue,
-      },
+    // registerAsync: se leen las variables al iniciar el módulo, con los defectos ya aplicados
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: process.env.JWT_SECRET!,
+        signOptions: { expiresIn: getJwtExpiresIn() as StringValue },
+      }),
     }),
     PassportModule,
   ],

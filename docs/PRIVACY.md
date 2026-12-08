@@ -1,8 +1,9 @@
 # Derechos del titular: acceso y supresión (Ley 1581 de 2012)
 
 Decisión de producto: **la persona sabe y decide**. Si pide eliminar sus datos, se le informa con claridad, tiene que
-confirmarlo escribiendo una frase, y sus datos permanecen **hasta 90 días** en el sistema antes del borrado permanente.
-Durante ese plazo puede cancelar.
+confirmarlo escribiendo una frase. **Desde ese momento la cuenta queda desactivada** y sus datos permanecen **como máximo
+30 días** en el sistema antes del borrado permanente. Durante ese plazo puede volver a entrar solo para cancelar y reactivarla.
+Los respaldos se vacían hasta 14 días después del borrado.
 
 ## Endpoints (autenticados, módulo `privacy`)
 
@@ -10,11 +11,24 @@ Durante ese plazo puede cancelar.
 |---|---|---|
 | `GET` | `/privacy/export` | **Acceso**: devuelve todos sus datos en JSON (3 por minuto) |
 | `GET` | `/privacy/deletion` | Estado: `requested`, `requestedAt`, `scheduledAt`, `daysLeft` |
-| `POST` | `/privacy/deletion` | **Supresión**: `{ "confirmation": "ELIMINAR MI CUENTA" }` programa el borrado a 90 días |
-| `DELETE` | `/privacy/deletion` | Cancela la solicitud antes del borrado permanente |
+| `POST` | `/privacy/deletion` | **Supresión**: `{ "confirmation": "ELIMINAR MI CUENTA" }` desactiva la cuenta y programa el borrado (30 días como máximo) |
+| `DELETE` | `/privacy/deletion` | Cancela la solicitud y **reactiva la cuenta** antes del borrado permanente |
 
-Al solicitar: se cierran todas sus sesiones (`token_version` + tokens de refresco revocados) y puede volver a entrar para
-cancelar. Mientras tanto la cuenta sigue funcionando.
+Al solicitar: se cierran todas sus sesiones (`token_version` + tokens de refresco revocados) y la cuenta queda
+**desactivada**. Mientras `users.deletion_requested_at` no sea nulo:
+
+- Toda petición autenticada responde `403` con `error: "AccountDisabled"`, el mensaje «Tu cuenta está desactivada porque
+  pediste eliminarla. Puedes reactivarla hasta el {fecha}.» y `deletionScheduledAt`. Lo aplica `AccountDisabledInterceptor`
+  (global), que lee los datos que `JwtStrategy` ya cargaba en cada petición: **cero consultas adicionales**.
+- Lista blanca (`@AllowPendingDeletion()`): `GET /privacy/deletion`, `DELETE /privacy/deletion`, `POST /auth/logout` y
+  `GET /users/me` (el panel lo usa al recargar para saber quién es y mostrar el aviso). No se permite nada más, ni siquiera
+  la exportación; para ese trámite se cancela primero. `POST /auth/refresh` no pasa por el filtro (no usa token de acceso).
+- El inicio de sesión (`/auth/signin`, `/auth/google`) y la renovación siguen funcionando para poder cancelar. Sus
+  respuestas, y `GET /users/me`, añaden `accountStatus` (`ACTIVE` | `DELETION_PENDING`) y `deletionScheduledAt`.
+- No se conectan a las notificaciones en tiempo real, y las tareas programadas la ignoran: no se cierran sus presupuestos
+  ni se crea el del mes siguiente (`budget.service`, cierre mensual) y no se le registran intereses (`interest-cron`).
+- Al cancelar se limpian las dos fechas y todo vuelve a funcionar con normalidad (las sesiones se abren de nuevo con un
+  inicio de sesión; la cancelación usa el token que la persona ya tiene).
 
 **Bloqueo:** quien organiza un grupo con otras personas activas recibe `409` y debe traspasar la organización o eliminar
 el grupo antes. No se decide por las demás personas.
@@ -47,19 +61,20 @@ la fila de `users` **no basta**. El orden, comprobado contra la base real (102 c
 ## Variables
 | Variable | Defecto | Efecto |
 |---|---|---|
-| `ACCOUNT_DELETION_RETENTION_DAYS` | `90` | Días antes del borrado permanente (1 a 365) |
+| `ACCOUNT_DELETION_RETENTION_DAYS` | `30` | Días antes del borrado permanente (1 a 30). **Un valor mayor a 30 impide arrancar** (la validación de la configuración lo rechaza con un mensaje claro) |
 | `ACCOUNT_PURGE_CRON` | `30 3 * * *` | Programación de la tarea de borrado |
 
 ## Pendiente de decisión legal (importante)
-- **El plazo de 90 días frente a los plazos de la ley.** La Ley 1581 da 15 días hábiles para resolver un reclamo de supresión.
-  Conservar los datos 90 días tras la solicitud es una decisión de producto (permite arrepentirse) que **debe validar el
+- **El plazo de 30 días frente a los plazos de la ley.** La Ley 1581 da 15 días hábiles para resolver un reclamo de supresión.
+  Conservar los datos hasta 30 días tras la solicitud es una decisión de producto (permite arrepentirse) que **debe validar el
   abogado**; si no la acepta, basta bajar `ACCOUNT_DELETION_RETENTION_DAYS` (por ejemplo, a 15) o borrar de inmediato.
 - **Evidencia de consentimiento:** se borra con la cuenta (`ON DELETE CASCADE`). El abogado decide si conservar un registro mínimo.
-- **Respaldos:** los datos eliminados permanecen en los respaldos hasta que se sobrescriben (14 días locales; definir el plazo
-  de la copia externa) y no se restauran salvo por un desastre. Debe constar en la política.
+- **Respaldos:** los datos eliminados dejan de existir en las copias, a más tardar, 14 días después del borrado (14 días
+  locales y 14 días en la copia externa cifrada; ver `docs/BACKUPS.md`). No se restauran salvo por un desastre y, si ocurre,
+  se vuelve a ejecutar el borrado de las cuentas vencidas antes de reabrir el servicio. Debe constar en la política.
 - **`audit_logs`** conserva la IP y el administrador que actuó (seguridad); su plazo está por definir.
 
 ## Límites conocidos
 - El borrado del registro de Firebase usa el SDK de administración y **no se probó contra Firebase real** (solo con pruebas unitarias).
 - La interfaz (botón de descarga, solicitud con advertencias y aviso de cuenta programada) va en un PR aparte del dashboard.
-- Si una persona es la única organizadora y los demás miembros se van durante los 90 días, el grupo se borra al vencer el plazo.
+- Si una persona es la única organizadora y los demás miembros se van durante el plazo, el grupo se borra al vencer el plazo.

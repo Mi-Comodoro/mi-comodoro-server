@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  Equals,
   IsEmail,
   IsEnum,
   IsISO31661Alpha2,
@@ -8,11 +10,13 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 import { PASSWORD_REGEX } from '@/common/constants';
 import { AccountType } from '@/common/enums/account-type.enum';
 
+import { isConsentsRequired } from '../../../legal/consents.constants';
 import { FinancialProfileEnum, GenderEnum, UsageEnum } from '../../../shared/enum/enum';
 import { SignInResponseDataDto } from './signin.dto';
 
@@ -90,6 +94,59 @@ export class SignUpDto {
   @IsString()
   @MaxLength(20)
   acceptedPolicyVersion?: string;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'Casilla 1: autoriza el tratamiento de sus datos personales según la política de privacidad. Debe ser exactamente true. Obligatoria salvo con CONSENTS_REQUIRED=false (entonces opcional, pero si llega se valida).',
+  })
+  @ValidateIf(() => isConsentsRequired())
+  @Transform(({ obj }) => obj.acceptedDataProcessing)
+  @Equals(true, {
+    message:
+      'Debes autorizar el tratamiento de tus datos personales según la política de privacidad para crear tu cuenta.',
+  })
+  acceptedDataProcessing: boolean;
+
+  @ApiProperty({
+    example: '2.0',
+    description:
+      'Versión de la política de privacidad que la persona vio. Obligatoria salvo con CONSENTS_REQUIRED=false; si llega debe coincidir con la vigente en el servidor (GET /legal/versions, campo dataProcessingVersion).',
+  })
+  @ValidateIf(() => isConsentsRequired())
+  @IsString({ message: 'Debes enviar la versión de la política de privacidad que viste.' })
+  dataProcessingVersion: string;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'Casilla 2: confirma que es mayor de edad y acepta los términos de la prueba cerrada. Debe ser exactamente true. Obligatoria salvo con CONSENTS_REQUIRED=false (entonces opcional, pero si llega se valida).',
+  })
+  @ValidateIf(() => isConsentsRequired())
+  @Transform(({ obj }) => obj.acceptedAdultAndTerms)
+  @Equals(true, {
+    message:
+      'Debes confirmar que eres mayor de edad y aceptar los términos de la prueba cerrada para crear tu cuenta.',
+  })
+  acceptedAdultAndTerms: boolean;
+
+  @ApiProperty({
+    example: '1.0',
+    description:
+      'Versión de los términos de la prueba cerrada que la persona vio. Obligatoria salvo con CONSENTS_REQUIRED=false; si llega debe coincidir con la vigente en el servidor (GET /legal/versions, campo adultAndTermsVersion).',
+  })
+  @ValidateIf(() => isConsentsRequired())
+  @IsString({ message: 'Debes enviar la versión de los términos que viste.' })
+  adultAndTermsVersion: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Token de la invitación a la beta cerrada (obligatorio cuando BETA_INVITE_REQUIRED está activo)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  inviteToken?: string;
 
   @ApiPropertyOptional({
     example: FinancialProfileEnum.employee,

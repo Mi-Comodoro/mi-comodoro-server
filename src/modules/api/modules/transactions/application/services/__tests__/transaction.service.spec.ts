@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 
@@ -50,6 +50,8 @@ const makeTransaction = (overrides = {}) => ({
   ...overrides,
 });
 
+const mockUserRepo = { findTimezoneById: jest.fn().mockResolvedValue('America/Bogota') };
+
 describe('TransactionService', () => {
   let service: TransactionService;
 
@@ -61,6 +63,7 @@ describe('TransactionService', () => {
         { provide: 'BudgetRepository', useValue: mockBudgetRepo },
         { provide: 'CategoryRepository', useValue: mockCategoryRepo },
         { provide: 'AccountRepository', useValue: mockAccountRepo },
+        { provide: 'UserRepository', useValue: mockUserRepo },
         { provide: LoggerProviderService, useValue: mockLogger },
         { provide: getDataSourceToken(), useValue: mockDataSource },
       ],
@@ -181,14 +184,23 @@ describe('TransactionService', () => {
       );
     });
 
-    it('throws ForbiddenException when account does not belong to user', async () => {
+    it('responde 404 «Account not found» tanto si la cuenta no existe como si es ajena', async () => {
       mockBudgetRepo.findById.mockResolvedValue(makeBudget());
       mockCategoryRepo.findById.mockResolvedValue({ id: 'cat-1' });
+      // El repositorio filtra por usuario: inexistente y ajena devuelven null
       mockAccountRepo.findByIdAndUser.mockResolvedValue(null);
-      const dto = { ...baseDto, accountId: 'acc-1' };
-      await expect(service.createManual(dto as never, 'user-1')).rejects.toThrow(
-        ForbiddenException,
-      );
+      const errors: unknown[] = [];
+      for (const accountId of ['inexistente', 'ajena']) {
+        const err = await service
+          .createManual({ ...baseDto, accountId } as never, 'user-1')
+          .catch((e: unknown) => e);
+        errors.push(err);
+      }
+      expect(errors[0]).toBeInstanceOf(NotFoundException);
+      expect(errors[1]).toBeInstanceOf(NotFoundException);
+      expect((errors[0] as Error).message).toBe('Account not found');
+      expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+      expect(mockAccountRepo.findByIdAndUser).toHaveBeenCalledWith('ajena', 'user-1');
     });
 
     it('throws BadRequestException when amount is zero', async () => {
@@ -365,6 +377,57 @@ describe('TransactionService', () => {
       mockTransactionRepo.softDelete.mockResolvedValue({ affected: 1 });
 
       await expect(service.softDeleteTransaction('txn-1', 'user-1')).resolves.toBeUndefined();
+    });
+  });
+  describe('presupuesto editable', () => {
+    // Mes actual en la zona por defecto (America/Bogota, UTC-5), igual que el helper
+    const period = (() => {
+      const d = new Date(Date.now() - 5 * 3600 * 1000);
+      const names = [
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre',
+      ];
+      return { month: names[d.getUTCMonth()], year: d.getUTCFullYear() };
+    })();
+    const notEditable = [
+      ['CLOSED', { status: 'CLOSED', ...period }],
+      ['PLANNED', { status: 'PLANNED', ...period }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ] as const;
+
+    it.each(notEditable)('updateTransaction rechaza un presupuesto %s', async (_l, budget) => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.updateTransaction('txn-1', 'user-1', {})).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockTransactionRepo.update).not.toHaveBeenCalled();
+    });
+
+    it.each(notEditable)('softDeleteTransaction rechaza un presupuesto %s', async (_l, budget) => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget(budget));
+      await expect(service.softDeleteTransaction('txn-1', 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockTransactionRepo.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('updateTransaction acepta un presupuesto ACTIVE del mes actual', async () => {
+      mockTransactionRepo.findById.mockResolvedValue(makeTransaction());
+      mockBudgetRepo.findById.mockResolvedValue(makeBudget({ status: 'ACTIVE', ...period }));
+      mockTransactionRepo.update.mockResolvedValue(makeTransaction());
+      await expect(service.updateTransaction('txn-1', 'user-1', {})).resolves.toBeDefined();
     });
   });
 });

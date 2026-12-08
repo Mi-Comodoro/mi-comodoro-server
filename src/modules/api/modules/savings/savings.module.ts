@@ -6,7 +6,10 @@ import { BudgetModule } from '../budgets/budget.module';
 import { CategoryModule } from '../categories/category.module';
 import { FinancesModule } from '../finances/finances.module';
 import { TransactionModule } from '../transactions/transaction.module';
+import { UsersModule } from '../users/users.module';
 import { SavingAllocationService } from './application/services/allocations.service';
+import { GoalInterestService } from './application/services/goal-interest.service';
+import { GoalWithdrawalService } from './application/services/goal-withdrawal.service';
 import { GoalsService } from './application/services/goals.service';
 import { InterestCronService } from './application/services/interest-cron.service';
 import { PlannedSavingService } from './application/services/planned-saving.service';
@@ -32,14 +35,17 @@ import { PlannedSavingRepositoryImpl } from './infrastructure/repositories/plann
     ]),
     AccountModule,
     forwardRef(() => BudgetModule),
+    forwardRef(() => UsersModule),
     CategoryModule,
     FinancesModule,
     TransactionModule,
   ],
   providers: [
     GoalsService,
+    GoalWithdrawalService,
     SavingAllocationService,
     PlannedSavingService,
+    GoalInterestService,
     InterestCronService,
     {
       provide: 'GoalsRepository',
@@ -59,6 +65,11 @@ import { PlannedSavingRepositoryImpl } from './infrastructure/repositories/plann
     },
   ],
   controllers: [GoalsController, SavingAllocationController, PlannedSavingController],
-  exports: ['SavingAllocationRepository', 'PlannedSavingRepository', 'GoalsRepository'],
+  exports: [
+    'SavingAllocationRepository',
+    'PlannedSavingRepository',
+    'GoalsRepository',
+    GoalWithdrawalService,
+  ],
 })
 export class SavingsModule {}

@@ -10,8 +10,13 @@ import { LoggerProviderService } from '@/core/providers';
 import { AnalyticsCombinedService } from '../../application/analytics-combined.service';
 import { CashFlowForecastDto } from '../../application/dto/cash-flow-forecast.dto';
 import { DebtProjectionDto } from '../../application/dto/debt-projection.dto';
+import {
+  ExpensesByCategoryDto,
+  ExpensesByCategoryQueryDto,
+} from '../../application/dto/expenses-by-category.dto';
 import { NetPositionDto } from '../../application/dto/net-position.dto';
 import { SavingsTrendDto } from '../../application/dto/savings-trend.dto';
+import { ExpensesByCategoryService } from '../../application/expenses-by-category.service';
 
 @ApiTags('analytics')
 @Controller('analytics')
@@ -23,6 +28,7 @@ export class AnalyticsCombinedController {
   constructor(
     private readonly logger: LoggerProviderService,
     private readonly analyticsCombinedService: AnalyticsCombinedService,
+    private readonly expensesByCategoryService: ExpensesByCategoryService,
   ) {}
 
   @Get('savings-trend')
@@ -68,5 +74,26 @@ export class AnalyticsCombinedController {
       `Solicitando pronóstico de flujo de caja para usuario ${user.userId}`,
     );
     return this.analyticsCombinedService.getCashFlowForecast(user.userId, year, month);
+  }
+
+  @Get('expenses-by-category')
+  @ApiOperation({
+    summary: 'Gastos reales agrupados por bucket, categoría y subcategoría',
+    description:
+      'Suma en SQL los gastos no anulados del presupuesto. Sin year/month devuelve todo el presupuesto; month exige year.',
+  })
+  @ApiOkResponse({ type: ExpensesByCategoryDto })
+  @ApiErrorResponse(HttpStatus.BAD_REQUEST, 'Parámetros inválidos')
+  @ApiErrorResponse(HttpStatus.UNAUTHORIZED, 'Token inválido o expirado')
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Presupuesto no encontrado')
+  async getExpensesByCategory(
+    @CurrentUser() user: JwtPayload,
+    @Query() params: ExpensesByCategoryQueryDto,
+  ) {
+    this.logger.info(
+      this.context,
+      `Solicitando gastos por categoría del presupuesto ${params.budgetId} para usuario ${user.userId}`,
+    );
+    return this.expensesByCategoryService.getExpensesByCategory(user.userId, params);
   }
 }

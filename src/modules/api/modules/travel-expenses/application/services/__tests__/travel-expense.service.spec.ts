@@ -23,7 +23,10 @@ const mockAssignmentRepo = {
 };
 const mockMemberRepo = { findOne: jest.fn(), find: jest.fn() };
 const mockManager = { create: jest.fn(), save: jest.fn() };
-const mockDataSource = { transaction: jest.fn() };
+const mockDataSource = {
+  transaction: jest.fn(),
+  query: jest.fn().mockResolvedValue([{ currency: 'COP' }]),
+};
 const mockLogger = {
   log: jest.fn(),
   info: jest.fn(),
@@ -159,7 +162,85 @@ describe('TravelExpenseService', () => {
       expect(result.assignments).toHaveLength(2);
     });
 
+    it('splits EQUAL without losing a cent (100 / 3), the payer takes the leftover', async () => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember(),
+        makeMember({ id: 'member-2', userId: 'user-2' }),
+        makeMember({ id: 'member-3', userId: 'user-3' }),
+      ]);
+      mockManager.create
+        .mockReturnValueOnce({ groupId: 'group-1', amount: '100' })
+        .mockReturnValueOnce([]);
+      mockManager.save
+        .mockResolvedValueOnce({ id: 'exp-1', amount: '100' })
+        .mockResolvedValueOnce([]);
+
+      await service.createExpense('user-1', { ...baseDto, amount: 100 });
+
+      const assignmentsArg = mockManager.create.mock.calls[1][1] as { assignedAmount: number }[];
+      expect(assignmentsArg.map((a) => a.assignedAmount)).toEqual([33.34, 33.33, 33.33]);
+    });
+
+    it('splits PERCENTAGE so the shares add up to the total (1% and 99% of 100.5)', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+      mockManager.create
+        .mockReturnValueOnce({ groupId: 'group-1', amount: '100.5' })
+        .mockReturnValueOnce([]);
+      mockManager.save
+        .mockResolvedValueOnce({ id: 'exp-1', amount: '100.5' })
+        .mockResolvedValueOnce([]);
+
+      await service.createExpense('user-1', {
+        ...baseDto,
+        amount: 100.5,
+        splitType: 'PERCENTAGE' as const,
+        assignments: [
+          { userId: 'user-1', percentage: 1 },
+          { userId: 'user-2', percentage: 99 },
+        ] as never,
+      });
+
+      const assignmentsArg = mockManager.create.mock.calls[1][1] as { assignedAmount: number }[];
+      expect(assignmentsArg.map((a) => a.assignedAmount)).toEqual([1.01, 99.49]);
+    });
+
+    it('gives the leftover cent to the payer even when listed last', async () => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ id: 'member-3', userId: 'user-3' }),
+        makeMember({ id: 'member-2', userId: 'user-2' }),
+        makeMember(),
+      ]);
+      mockManager.create
+        .mockReturnValueOnce({ groupId: 'group-1', amount: '100' })
+        .mockReturnValueOnce([]);
+      mockManager.save
+        .mockResolvedValueOnce({ id: 'exp-1', amount: '100' })
+        .mockResolvedValueOnce([]);
+
+      await service.createExpense('user-1', { ...baseDto, amount: 100 });
+
+      const rows = mockManager.create.mock.calls[1][1] as {
+        userId: string;
+        assignedAmount: number;
+      }[];
+      expect(rows.map((r) => [r.userId, r.assignedAmount])).toEqual([
+        ['user-1', 33.34],
+        ['user-2', 33.33],
+        ['user-3', 33.33],
+      ]);
+    });
+
     it('creates PERCENTAGE split expense calculating amounts from percentages', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
       mockMemberRepo.findOne.mockResolvedValue(makeMember());
       mockManager.create
         .mockReturnValueOnce({ groupId: 'group-1', amount: '1000' })
@@ -179,7 +260,31 @@ describe('TravelExpenseService', () => {
       expect(result.assignments).toHaveLength(1);
     });
 
+    it.each([
+      ['CUSTOM', { assignedAmount: 500 }],
+      ['PERCENTAGE', { percentage: 50 }],
+    ])('rejects a %s share for someone outside the group', async (splitType, share) => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+      mockMemberRepo.find.mockResolvedValue([makeMember()]);
+
+      await expect(
+        service.createExpense('user-1', {
+          ...baseDto,
+          splitType: splitType as never,
+          assignments: [
+            { userId: 'user-1', ...share },
+            { userId: 'outsider', ...share },
+          ] as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
     it('creates CUSTOM split expense with provided amounts', async () => {
+      mockMemberRepo.find.mockResolvedValue([
+        makeMember({ userId: 'user-1' }),
+        makeMember({ userId: 'user-2' }),
+      ]);
       mockMemberRepo.findOne.mockResolvedValue(makeMember());
       mockManager.create
         .mockReturnValueOnce({ groupId: 'group-1' })
@@ -191,9 +296,32 @@ describe('TravelExpenseService', () => {
       const result = await service.createExpense('user-1', {
         ...baseDto,
         splitType: 'CUSTOM' as const,
-        assignments: [{ userId: 'user-2', assignedAmount: 700 }] as never,
+        assignments: [
+          { userId: 'user-1', assignedAmount: 300 },
+          { userId: 'user-2', assignedAmount: 700 },
+        ] as never,
       });
       expect(result.assignments).toHaveLength(1);
+    });
+
+    it.each([
+      ['falta dinero', 700, 200],
+      ['sobra dinero', 700, 400],
+      ['falta un centavo', 700, 299.99],
+    ])('rejects a CUSTOM split where %s', async (_label, first, second) => {
+      mockMemberRepo.findOne.mockResolvedValue(makeMember());
+
+      await expect(
+        service.createExpense('user-1', {
+          ...baseDto,
+          splitType: 'CUSTOM' as const,
+          assignments: [
+            { userId: 'user-1', assignedAmount: first },
+            { userId: 'user-2', assignedAmount: second },
+          ] as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 

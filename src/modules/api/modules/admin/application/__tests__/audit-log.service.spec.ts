@@ -15,6 +15,9 @@ const mockQb = {
 };
 
 const mockRepo = {
+  update: jest.fn(),
+  query: jest.fn(),
+  manager: { find: jest.fn() },
   create: jest.fn(),
   save: jest.fn(),
   createQueryBuilder: jest.fn().mockReturnValue(mockQb),
@@ -110,6 +113,18 @@ describe('AuditLogService', () => {
       );
     });
 
+    it('filtra por usuario: sus acciones como administrador y las que recibió', async () => {
+      mockQb.getManyAndCount.mockResolvedValue([[], 0]);
+      const userId = '2f6f3b8e-7d38-4c1a-9a53-0a3a1d2f4b11';
+
+      await service.findAll({ userId });
+
+      expect(mockQb.andWhere).toHaveBeenCalledWith(
+        '(al.adminId = :userId OR al.targetId = :userId)',
+        { userId },
+      );
+    });
+
     it('applies targetType filter when provided', async () => {
       mockQb.getManyAndCount.mockResolvedValue([[], 0]);
 
@@ -136,6 +151,39 @@ describe('AuditLogService', () => {
       const result = await service.findAll({ limit: 500 });
 
       expect(result.limit).toBe(100);
+    });
+  });
+
+  describe('anonimización a los 12 meses', () => {
+    it('borra correo e IP de las filas anteriores al plazo', async () => {
+      mockRepo.update.mockResolvedValue({ affected: 2 });
+
+      await expect(service.anonymizeExpired(new Date('2026-12-08T00:00:00Z'))).resolves.toBe(2);
+
+      const [where, changes] = mockRepo.update.mock.calls[0];
+      expect(where.createdAt.value).toEqual(new Date('2025-12-08T00:00:00Z'));
+      expect(changes).toEqual({ adminHandle: '', ip: null });
+      const [sql, params] = mockRepo.query.mock.calls[0];
+      expect(sql).toContain("before - '{email,title,value}'::text[]");
+      expect(params).toEqual([new Date('2025-12-08T00:00:00Z')]);
+    });
+
+    it('resuelve el nombre al consultar y marca al administrador que ya no existe', async () => {
+      mockQb.getManyAndCount.mockResolvedValue([
+        [
+          makeEntry({ adminId: 'a1', adminHandle: '' }),
+          makeEntry({ adminId: 'a2', adminHandle: '' }),
+        ],
+        2,
+      ]);
+      mockRepo.manager.find.mockResolvedValue([{ id: 'a1', email: 'admin@example.com' }]);
+
+      const { data } = await service.findAll({});
+
+      expect(data.map((r) => r.adminHandle)).toEqual([
+        'admin@example.com',
+        'Administrador eliminado (a2)',
+      ]);
     });
   });
 });

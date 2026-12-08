@@ -2,6 +2,8 @@ import { NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, LessThan, Repository } from 'typeorm';
 
+import { roundMoney } from '@/common/helpers/money.helpers';
+
 import { AccountPayable } from '../../domain/account-payable';
 import { AccountPayableRepository } from '../../domain/repositories/account-payable.repository';
 import { AccountPayableEntity } from '../database/account-payable.entity';
@@ -139,14 +141,14 @@ export class AccountPayableRepositoryImpl implements AccountPayableRepository {
     SELECT b.id, COALESCE(SUM(t.amount), 0) as budget_income
     FROM budgets b
     LEFT JOIN transactions t ON t.budget_id::text = b.id::text AND t.type = 'income' AND t.nulled_at IS NULL
-    WHERE b.owner_id::text = $1::text AND b.status = 'CLOSED'
+    WHERE b.owner_id::text = $1::text AND b.status = 'CLOSED' AND b.nulled_at IS NULL
     GROUP BY b.id
     ORDER BY b.created_at DESC
     LIMIT 3
   ) sub`;
     const result = await this.dataSource.query(query, [userId]);
 
-    const avgMonthlyIncome = result[0]?.avg_income ? Number(result[0].avg_income) : 0;
+    const avgMonthlyIncome = result[0]?.avg_income ? roundMoney(Number(result[0].avg_income)) : 0;
 
     // Also update overdue status for accounts with past nextPaymentDate
     const today = new Date();

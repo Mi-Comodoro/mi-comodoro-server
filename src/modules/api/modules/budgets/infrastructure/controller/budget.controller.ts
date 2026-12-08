@@ -62,6 +62,15 @@ export class BudgetController {
   @ApiErrorResponse(HttpStatus.CONFLICT, 'Budget already exists for the selected month and year')
   @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Finances not found for user')
   @ApiErrorResponse(HttpStatus.BAD_REQUEST, 'Invalid month value')
+  @ApiErrorResponse(HttpStatus.BAD_REQUEST, 'Budget limits must add up to 100')
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'Strategy, limits and custom buckets can only be set when creating an empty budget',
+  )
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'A budget can only be duplicated to the month after the source budget',
+  )
   async create(@CurrentUser() user: JwtPayload, @Body() body: CreateBudgetDto) {
     this.logger.info(
       this.context,
@@ -74,6 +83,12 @@ export class BudgetController {
       mode: body.mode,
       sourceBudgetId: body.sourceBudgetId,
       name: body.name,
+      strategy: body.strategy,
+      needsLimit: body.needsLimit,
+      wantsLimit: body.wantsLimit,
+      savingsLimit: body.savingsLimit,
+      customBuckets: body.customBuckets,
+      requireNextMonth: true,
     });
   }
 
@@ -256,6 +271,20 @@ export class BudgetController {
     return this.budgetService.findClosed(user.userId);
   }
 
+  @Get('/:budgetId/carry')
+  @ApiBearerAuth('bearerAuth')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiOperation({ summary: 'Saldo traído del presupuesto anterior y entregado al siguiente' })
+  @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiOkResponse({ description: '{ carriedIn, carriedOut }' })
+  @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Budget not found')
+  async getCarry(
+    @CurrentUser() user: JwtPayload,
+    @Param('budgetId', ParseUUIDPipe) budgetId: string,
+  ) {
+    return this.budgetService.getCarry(budgetId, user.userId);
+  }
+
   @Get('/:budgetId')
   @ApiBearerAuth('bearerAuth')
   @UseGuards(AuthGuard('jwt'))
@@ -293,8 +322,14 @@ export class BudgetController {
   @ApiBearerAuth('bearerAuth')
   @UseGuards(AuthGuard('jwt'))
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Soft delete de un presupuesto (nulledAt)' })
+  @ApiOperation({
+    summary: 'Soft delete de un presupuesto planificado sin movimientos (nulledAt)',
+  })
   @ApiParam({ name: 'budgetId', type: String, description: 'UUID del presupuesto' })
+  @ApiErrorResponse(
+    HttpStatus.BAD_REQUEST,
+    'El presupuesto tiene movimientos o ya fue activado: no se puede eliminar',
+  )
   @ApiErrorResponse(HttpStatus.NOT_FOUND, 'Budget not found')
   async deleteBudget(@CurrentUser() user: JwtPayload, @Param('budgetId') budgetId: string) {
     this.logger.info(this.context, `Soft deleting budget ${budgetId}`);

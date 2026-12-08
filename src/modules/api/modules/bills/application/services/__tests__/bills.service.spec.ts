@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
@@ -18,7 +18,10 @@ const mockBillsRepo = {
 };
 
 const mockBudgetRepo = { findById: jest.fn() };
-const mockUserRepo = { findAuthById: jest.fn() };
+const mockUserRepo = {
+  findAuthById: jest.fn(),
+  findTimezoneById: jest.fn().mockResolvedValue('America/Bogota'),
+};
 const mockPlannedExpenseRepo = { save: jest.fn() };
 const mockLogger = {
   log: jest.fn(),
@@ -138,6 +141,25 @@ describe('BillsService', () => {
 
   // ─── importToBudget ────────────────────────────────────────────────────────
   describe('importToBudget', () => {
+    beforeAll(() => {
+      // Solo se falsea Date: el presupuesto de los fixtures es de enero de 2024
+      jest.useFakeTimers({
+        now: new Date('2024-01-15T12:00:00Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+    });
+    afterAll(() => {
+      jest.useRealTimers();
+    });
+
     it('throws NotFoundException when budget not found', async () => {
       mockBudgetRepo.findById.mockResolvedValue(null);
       await expect(
@@ -161,6 +183,7 @@ describe('BillsService', () => {
       mockBudgetRepo.findById.mockResolvedValue({
         id: 'budget-1',
         ownerId: 'user-1',
+        status: 'ACTIVE',
         month: 'junio',
         year: 2024,
       });
@@ -174,6 +197,7 @@ describe('BillsService', () => {
       mockBudgetRepo.findById.mockResolvedValue({
         id: 'budget-1',
         ownerId: 'user-1',
+        status: 'ACTIVE',
         month: 'junio',
         year: 2024,
       });
@@ -195,6 +219,7 @@ describe('BillsService', () => {
       mockBudgetRepo.findById.mockResolvedValue({
         id: 'budget-1',
         ownerId: 'user-1',
+        status: 'ACTIVE',
         month: 'enero',
         year: 2024,
       });
@@ -209,6 +234,19 @@ describe('BillsService', () => {
       );
 
       expect(result).toBe(1);
+    });
+  });
+  describe('presupuesto editable', () => {
+    it.each([
+      ['CLOSED', { status: 'CLOSED', month: 'Diciembre', year: 2999 }],
+      ['PLANNED', { status: 'PLANNED', month: 'Diciembre', year: 2999 }],
+      ['ACTIVE de un mes pasado', { status: 'ACTIVE', month: 'Enero', year: 2020 }],
+    ])('importToBudget rechaza un presupuesto %s', async (_label, budget) => {
+      mockBudgetRepo.findById.mockResolvedValue({ id: 'budget-1', ownerId: 'user-1', ...budget });
+      await expect(
+        service.importToBudget({ billIds: ['bill-1'] } as never, 'budget-1', 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPlannedExpenseRepo.save).not.toHaveBeenCalled();
     });
   });
 });

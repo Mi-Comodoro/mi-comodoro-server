@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { getMetadataArgsStorage } from 'typeorm';
 
 import { LoggerProviderService } from '@/core/providers';
 
@@ -54,6 +55,24 @@ describe('BudgetRepositoryImpl', () => {
 
     repository = module.get<BudgetRepositoryImpl>(BudgetRepositoryImpl);
     jest.clearAllMocks();
+  });
+
+  describe('presupuestos eliminados', () => {
+    it('nulled_at es la columna de borrado: TypeORM los omite al consultar', () => {
+      const column = getMetadataArgsStorage().columns.find(
+        (c) => c.target === BudgetEntity && c.propertyName === 'nulledAt',
+      );
+      expect(column?.mode).toBe('deleteDate');
+    });
+
+    it('el SQL a mano también los filtra', async () => {
+      mockRepo.query.mockResolvedValue([]);
+
+      await repository.findHistoricalSummaryByFinancesId('finance-1', 2026);
+      await repository.findActiveExpired(2026, 12);
+
+      for (const [sql] of mockRepo.query.mock.calls) expect(sql).toContain('nulled_at IS NULL');
+    });
   });
 
   describe('save', () => {
@@ -123,6 +142,8 @@ describe('BudgetRepositoryImpl', () => {
           status: 'CLOSED',
           expectedIncome: '15000',
           receivedIncome: '15000',
+          receivedFromPlannedIncome: '12000',
+          additionalIncome: '3000',
           totalExpenses: '8000',
           totalSavings: '3000',
         },
@@ -133,7 +154,18 @@ describe('BudgetRepositoryImpl', () => {
         month: 'enero',
         year: 2026,
         expectedIncome: 15000,
+        receivedIncome: 15000,
+        receivedFromPlannedIncome: 12000,
+        additionalIncome: 3000,
       });
+    });
+
+    it('devuelve 0 en el desglose cuando la consulta no trae esos campos', async () => {
+      mockRepo.query.mockResolvedValue([
+        { month: 'enero', year: '2026', status: 'ACTIVE', expectedIncome: '100' },
+      ]);
+      const [item] = await repository.findHistoricalSummaryByFinancesId('finance-1', 2026);
+      expect(item).toMatchObject({ receivedFromPlannedIncome: 0, additionalIncome: 0 });
     });
   });
 
@@ -186,6 +218,15 @@ describe('BudgetRepositoryImpl', () => {
       ]);
       const result = await repository.findActiveExpired(2026, 1);
       expect(result).toHaveLength(1);
+      expect(mockRepo.query.mock.calls[0][1]).toEqual([2026, 1, null]);
+    });
+
+    it('filtra por dueño en SQL cuando se pasa ownerId', async () => {
+      mockRepo.query.mockResolvedValue([]);
+      await repository.findActiveExpired(2026, 1, 'user-1');
+      const [sql, params] = mockRepo.query.mock.calls[0];
+      expect(sql).toContain('owner_id = $3::uuid');
+      expect(params).toEqual([2026, 1, 'user-1']);
     });
   });
 
