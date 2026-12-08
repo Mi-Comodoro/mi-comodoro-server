@@ -7,14 +7,23 @@ export interface BudgetTotals {
   savings: number;
   /** Ahorro separado al recibir y aún sin aportar (planes pendientes del presupuesto) */
   reserved?: number;
+  /** Saldo traído del presupuesto anterior */
+  carriedIn?: number;
+  /** Saldo que este presupuesto cerrado ya entregó al siguiente */
+  carriedOut?: number;
 }
 
 /**
- * Disponible = ingresos recibidos - gastos pagados - ahorro separado
+ * Disponible = ingresos recibidos + saldo traído - saldo entregado - gastos pagados - ahorro separado
  * (aportado + pendiente de aportar; el rendimiento no entra).
  */
 export const getAvailable = (totals: BudgetTotals): number =>
-  totals.income - totals.expense - totals.savings - (totals.reserved ?? 0);
+  totals.income +
+  (totals.carriedIn ?? 0) -
+  (totals.carriedOut ?? 0) -
+  totals.expense -
+  totals.savings -
+  (totals.reserved ?? 0);
 
 export const formatBalance = (value: number): string =>
   `$${value.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -31,7 +40,7 @@ export const assertSufficientBalance = (
   amount: number,
   coveredByReserve = 0,
 ): void => {
-  if (totals.income <= 0) {
+  if (totals.income <= 0 && (totals.carriedIn ?? 0) <= 0) {
     throw new BadRequestException('Aún no has registrado ingresos en este presupuesto.');
   }
   const available = getAvailable(totals);

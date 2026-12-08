@@ -212,6 +212,46 @@ describe('BudgetService', () => {
     });
   });
 
+  // ─── transferBalance ───────────────────────────────────────────────────────
+  describe('transferBalance', () => {
+    it('anota lo entregado en el origen y no deja transferirlo dos veces', async () => {
+      let carriedOut = 0;
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn(async () => {
+          carriedOut += 300_000;
+        }),
+      };
+      const query = jest.fn(async (sql: string) => {
+        if (sql.includes('carried_out')) return [{ carried_in: '0', carried_out: carriedOut }];
+        if (sql.includes('FROM transactions')) return [{ type: 'income', total: '300000' }];
+        return [{ total: '0' }];
+      });
+      mockDataSource.createQueryRunner.mockReturnValue({
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: { query, createQueryBuilder: () => qb },
+      });
+      mockBudgetRepo.findById.mockResolvedValue(
+        makeBudget({ status: 'CLOSED' } as Partial<Budget>),
+      );
+      const dto = { targetBudgetId: 'budget-2', amount: 300_000 };
+
+      await service.transferBalance('budget-1', 'user-1', dto);
+      expect(qb.where).toHaveBeenCalledWith('id = :id', { id: 'budget-1' });
+
+      await expect(service.transferBalance('budget-1', 'user-1', dto)).rejects.toThrow(
+        'El monto supera el saldo libre (0)',
+      );
+      expect(qb.execute).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // ─── resolveMonth ──────────────────────────────────────────────────────────
   describe('resolveMonth', () => {
     it('returns the current month name when month is undefined', () => {

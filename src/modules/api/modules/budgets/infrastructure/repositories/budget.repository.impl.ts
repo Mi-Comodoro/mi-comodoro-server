@@ -204,7 +204,11 @@ export class BudgetRepositoryImpl implements BudgetRepository {
   async active(budgetId: string): Promise<Budget> {
     this.logger.info(this.context, `Enabled budget with ID: ${budgetId}`);
     try {
-      const result = await this.budgetRepository.update({ id: budgetId }, { status: 'ACTIVE' });
+      // Reactivar anula el saldo entregado: se vuelve a decidir al cerrar
+      const result = await this.budgetRepository.update(
+        { id: budgetId },
+        { status: 'ACTIVE', carryForwardAmount: 0 },
+      );
       if (!result.affected) throw new NotFoundException(`Budget not found: ${budgetId}`);
       const updated = await this.findById(budgetId);
       if (!updated) throw new NotFoundException(`Budget not found after update: ${budgetId}`);
